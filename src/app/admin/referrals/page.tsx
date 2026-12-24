@@ -110,8 +110,9 @@ export default function ReferralAdmin() {
     const source = candidates.length === 1 && Object.prototype.hasOwnProperty.call(sourceLabels, candidates[0])
       ? candidates[0] : "";
     const query = source ? new URLSearchParams({ source }).toString() : "";
+    // Initialize the filter control before the request resolves, including on slow connections.
+    setAppliedSource(source);
     void load(query).then(() => {
-      setAppliedSource(source);
       setActiveFilterCount(source ? 1 : 0);
     }).catch((cause) => {
       if (!(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر تحميل الإحالات");
