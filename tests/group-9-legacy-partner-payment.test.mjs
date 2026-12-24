@@ -56,12 +56,14 @@ function legacyStore() {
   const db = {
     user: { findFirst: async () => ({ id: "client-1" }) },
     partner: { findMany: async ({ where }) => where.id.in.map((id) => ({ id })), count: async ({ where }) => where.id.in.length, findUnique: async () => ({ id: "partner-1", status: "ACTIVE", user: { isActive: true } }) },
-    clientProject: { findUnique: async () => project, create: async ({ data }) => create("clientProject", data), update: async ({ data }) => { writes.push({ model: "clientProject", data: json(data) }); Object.assign(project, data); return project; } },
+    clientProject: { findUnique: async () => project, create: async ({ data }) => ({ ...create("clientProject", data), createdAt: new Date("2026-08-01T00:00:00Z") }), update: async ({ data }) => { writes.push({ model: "clientProject", data: json(data) }); Object.assign(project, data); return project; } },
     partnerProject: {
       findFirst: async () => null,
       create: async ({ data }) => { const row = create("partnerProject", data); assignments.push(row); return row; },
       updateMany: async ({ data }) => { writes.push({ model: "partnerProject", data: json(data) }); for (const row of assignments) Object.assign(row, data); return { count: assignments.length }; },
     },
+    invoiceSequence: { upsert: async () => ({ lastNumber: 1 }) },
+    clientInvoice: { create: async ({ data }) => create("clientInvoice", data) },
     clientNotification: { create: async ({ data }) => create("notification", data) },
     projectStage: { findMany: async () => [], create: async ({ data }) => create("projectStage", data) },
     partnerReferral: { findMany: async () => [] },
@@ -277,6 +279,16 @@ test("canonical and client-admin project creation do not write partner financial
     assert.equal(store.assignments.length, 0);
     assert.equal(store.writes[0].data.paymentStatus, undefined);
     assert.equal(store.writes[0].data.paidAt, undefined);
+    const invoices = store.writes.filter((w) => w.model === "clientInvoice");
+    if (file === "src/app/api/admin/projects/route.ts") {
+      assert.equal(invoices.length, 1, "Canonical creation issues the first-stage invoice");
+      assert.equal(invoices[0].data.status, "DUE");
+      assert.equal(invoices[0].data.amount, 100);
+      assert.equal(invoices[0].data.currency, "USD");
+      assert.equal(invoices[0].data.paidAt, undefined);
+    } else {
+      assert.equal(invoices.length, 0);
+    }
   }
 });
 

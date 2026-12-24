@@ -63,6 +63,12 @@ const sourceLabels: Record<string, string> = {
   MANUAL: "إدخال يدوي من الإدارة",
   AI_CHAT: "المساعد الذكي",
 };
+function sourceFromSearch(search: string) {
+  const candidates = new URLSearchParams(search).getAll("source");
+  return candidates.length === 1 && Object.prototype.hasOwnProperty.call(sourceLabels, candidates[0])
+    ? candidates[0] : "";
+}
+
 const statusColors: Record<ReferralStatus, string> = {
   NEW: "bg-sky-50 text-sky-800",
   CONTACTED: "bg-violet-50 text-violet-800",
@@ -81,7 +87,7 @@ export default function ReferralAdmin() {
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
   const latestRequest = useRef<AbortController | null>(null);
-  const [appliedSource, setAppliedSource] = useState("");
+  const [appliedSource, setAppliedSource] = useState(() => typeof window === "undefined" ? "" : sourceFromSearch(window.location.search));
   const [activeFilterCount, setActiveFilterCount] = useState(0);
 
   function syncSource(source: string) {
@@ -106,18 +112,22 @@ export default function ReferralAdmin() {
   }
 
   useEffect(() => {
-    const candidates = new URLSearchParams(window.location.search).getAll("source");
-    const source = candidates.length === 1 && Object.prototype.hasOwnProperty.call(sourceLabels, candidates[0])
-      ? candidates[0] : "";
+    const source = sourceFromSearch(window.location.search);
     const query = source ? new URLSearchParams({ source }).toString() : "";
-    // Initialize the filter control before the request resolves, including on slow connections.
-    setAppliedSource(source);
-    void load(query).then(() => {
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      await load(query);
+      if (!active) return;
+      setAppliedSource(source);
       setActiveFilterCount(source ? 1 : 0);
     }).catch((cause) => {
-      if (!(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر تحميل الإحالات");
+      if (active && !(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر تحميل الإحالات");
     });
-    return () => latestRequest.current?.abort();
+    return () => {
+      active = false;
+      latestRequest.current?.abort();
+    };
   }, []);
 
   function filter(event: FormEvent<HTMLFormElement>) {

@@ -80,6 +80,7 @@ test("accepts a multilingual assistant turn with an Arabic admin summary", () =>
     suggestedServiceArabic: "متجر إلكتروني",
     shouldOfferLeadForm: false,
     arabicSummary: "العميل مهتم بإنشاء متجر إلكتروني ويحتاج إلى توضيح المتطلبات.",
+    consultationSignals: { sameTopic: true, substantiveProgress: true, topicLabelArabic: "متجر إلكتروني" },
     handoffUi: {
       cta: "Transmettre ma demande",
       title: "Faire examiner mon besoin",
@@ -111,6 +112,7 @@ test("rejects an invalid detected language code", () => {
     suggestedServiceArabic: "",
     shouldOfferLeadForm: false,
     arabicSummary: "لا توجد نية شراء واضحة بعد.",
+    consultationSignals: { sameTopic: false, substantiveProgress: false, topicLabelArabic: "" },
     handoffUi: {
       cta: "Contact the team",
       title: "Human review",
@@ -127,6 +129,7 @@ test("rejects an invalid detected language code", () => {
   });
 
   assert.equal(result.success, false);
+  assert.deepEqual(result.error.issues.map((issue) => issue.path.join(".")), ["detectedLanguage.code"]);
 });
 
 test("rejects a non-Arabic internal summary", () => {
@@ -142,6 +145,7 @@ test("rejects a non-Arabic internal summary", () => {
     suggestedServiceArabic: "",
     shouldOfferLeadForm: false,
     arabicSummary: "The visitor is still explaining the need.",
+    consultationSignals: { sameTopic: false, substantiveProgress: false, topicLabelArabic: "" },
     handoffUi: {
       cta: "Contact the team",
       title: "Human review",
@@ -158,4 +162,5 @@ test("rejects a non-Arabic internal summary", () => {
   });
 
   assert.equal(result.success, false);
+  assert.deepEqual(result.error.issues.map((issue) => issue.path.join(".")), ["arabicSummary"]);
 });
