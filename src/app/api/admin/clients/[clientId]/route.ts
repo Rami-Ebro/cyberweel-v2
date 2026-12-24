@@ -1,4 +1,6 @@
 import { db } from "@/lib/db";
+import { createFirstStageInvoice, projectCreationStages } from "@/lib/first-stage-invoice";
+import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { canAdmin, currentAdminAccess } from "@/lib/admin-permissions";
 import { rewardRateForNewProject, syncStageReward } from "@/lib/ambassador-rewards";
 import { writeAdminAudit } from "@/lib/admin-audit";
@@ -55,48 +57,6 @@ function parseProjectStatus(value: unknown): ClientProjectStatus {
   return typeof value === "string" && (allowed as readonly string[]).includes(value)
     ? (value as ClientProjectStatus)
     : "PLANNING";
-}
-
-function normalizeDigits(value: string) {
-  const arabic = "٠١٢٣٤٥٦٧٨٩";
-  const eastern = "۰۱۲۳۴۵۶۷۸۹";
-  return value
-    .replace(/[٠-٩]/g, (digit) => String(arabic.indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String(eastern.indexOf(digit)));
-}
-
-function stageNames(value: unknown) {
-  return typeof value === "string"
-    ? value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 30)
-    : [];
-}
-
-function stageAmounts(value: unknown) {
-  if (typeof value !== "string") return [];
-  return value
-    .split(/\r?\n/)
-    .map((line) => normalizeDigits(line))
-    .map((line) => {
-      const match = line.match(/(?:\$\s*([0-9][0-9.,]*)|([0-9][0-9.,]*)\s*(?:\$|USD|EUR|SYP|TRY|دولار|دولارات|يورو|ليرة))/i);
-      return Number((match?.[1] || match?.[2] || "0").replace(/,/g, ""));
-    })
-    .filter((amount) => Number.isFinite(amount) && amount > 0);
-}
-
-function projectStageDrafts(stagesValue: unknown, financialPlanValue: unknown, currency: string) {
-  const names = stageNames(stagesValue);
-  if (!names.length) return { stages: [] as Array<{ name: string; amount: number; currency: string }>, error: null as string | null };
-  const amounts = stageAmounts(financialPlanValue);
-  if (amounts.length !== names.length) {
-    return {
-      stages: [] as Array<{ name: string; amount: number; currency: string }>,
-      error: `عدد مبالغ الخطة المالية (${amounts.length}) يجب أن يساوي عدد مراحل المشروع (${names.length}). اكتب مبلغًا واحدًا لكل مرحلة في سطر مستقل.`,
-    };
-  }
-  return {
-    stages: names.map((name, index) => ({ name: name.slice(0, 160), amount: amounts[index], currency })),
-    error: null as string | null,
-  };
 }
 
 export async function GET(request: NextRequest, context: RouteContext) {
@@ -158,16 +118,17 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
   try {
     if (action === "project") {
+      if (!hasTrustedOrigin(request)) return invalidOriginResponse();
       const title = typeof body?.title === "string" ? body.title.trim() : "";
       const referralId = typeof body?.referralId === "string" ? body.referralId : "";
       if (title.length < 2) return NextResponse.json({ error: "اسم المشروع مطلوب" }, { status: 400 });
-      const progress = Number(body?.progress);
       const parsedLinks = parseLinks(body.links);
       if (parsedLinks.invalid.length) {
         return NextResponse.json({ error: `الرابط غير صالح: ${parsedLinks.invalid[0]}. اكتب اسم النطاق مثل example.com أو رابطًا كاملًا.` }, { status: 400 });
       }
-      const currency = parseCurrency(body.currency);
-      const parsedStages = projectStageDrafts(body.stages, body.financialPlan, currency);
+      const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "USD";
+      if (!/^[A-Z]{3}$/.test(currency)) return NextResponse.json({ error: "عملة المشروع غير صالحة." }, { status: 400 });
+      const parsedStages = projectCreationStages(body.stages, body.financialPlan, currency);
       if (parsedStages.error) return NextResponse.json({ error: parsedStages.error }, { status: 400 });
 
       const referral = referralId
@@ -180,7 +141,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         return NextResponse.json({ error: "الإحالة غير متاحة أو مرتبطة بمشروع مسبقًا" }, { status: 409 });
       }
       const admin = await currentAdminAccess(request);
-      const project = await db.$transaction(async (tx) => {
+      const result = await db.$transaction(async (tx) => {
         const rewardSnapshot = referral?.ambassadorId
           ? await rewardRateForNewProject(tx, referral.ambassadorId)
           : null;
@@ -190,31 +151,56 @@ export async function POST(request: NextRequest, context: RouteContext) {
           title,
           description: body.description?.trim() || null,
           agreementDetails: body.agreementDetails?.trim() || null,
-          financialPlan: body.financialPlan?.trim() || null,
+          financialPlan: parsedStages.stages.map((stage) => String(stage.amount)).join("\n"),
           currency,
-          stages: body.stages?.trim() || null,
+          stages: parsedStages.stages.map((stage) => stage.name).join("\n"),
           links: parsedLinks.links,
           notes: body.notes?.trim() || null,
-          status: parseProjectStatus(body.status),
-          progress: Number.isFinite(progress) ? Math.max(0, Math.min(100, progress)) : 0,
+          status: "PLANNING",
+          progress: 0,
           dueAt: body.dueAt ? new Date(body.dueAt) : null,
           ambassadorRewardRate: rewardSnapshot?.rate,
           ambassadorQualifiedAt: rewardSnapshot?.qualifiedAt,
         } });
 
         const createdStages: string[] = [];
-        for (const stageInput of parsedStages.stages) {
+        for (const [index, stageInput] of parsedStages.stages.entries()) {
           const stage = await tx.projectStage.create({
             data: {
               projectId: created.id,
               name: stageInput.name,
               amount: stageInput.amount,
               currency: stageInput.currency,
+              position: index + 1,
             },
           });
           createdStages.push(stage.id);
           if (rewardSnapshot) await syncStageReward(tx, stage.id);
         }
+
+        const firstStage = parsedStages.stages[0];
+        if (!firstStage) throw new Error("FIRST_STAGE_MISSING");
+        await tx.clientNotification.create({
+          data: { clientId, title: "تمت إضافة مشروع جديد", body: title, section: "projects" },
+        });
+        const firstInvoiceNumber = await createFirstStageInvoice(tx, created, firstStage);
+        await writeAdminAudit(tx, {
+          actorId: admin?.userId,
+          action: "PROJECT_CREATED",
+          category: "POSITIVE",
+          entityType: "CLIENT_PROJECT",
+          entityId: created.id,
+          entityLabel: created.title,
+          after: {
+            clientId,
+            stageCount: createdStages.length,
+            stageIds: createdStages,
+            referralId: referralId || null,
+            firstStageId: createdStages[0],
+            firstInvoiceNumber,
+            firstStagePaymentDueAt: created.createdAt.toISOString(),
+          },
+        });
 
         if (parsedStages.stages.length) {
           await writeAdminAudit(tx, {
@@ -245,10 +231,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
             },
           });
         }
-        return created;
+        return { project: created, firstInvoiceNumber };
       });
-      await notify(clientId, "تمت إضافة مشروع جديد", title, "projects");
-      return NextResponse.json({ project }, { status: 201 });
+      return NextResponse.json(result, { status: 201 });
     }
 
     if (action === "file") {
