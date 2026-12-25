@@ -1,3 +1,4 @@
+import { partnerContactError, partnerPhoneDigits } from "@/lib/partner-contact";
 import { db } from "@/lib/db";
 import { consumeRateLimit, hasTrustedOrigin, invalidOriginResponse, rateLimitResponse } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
@@ -18,7 +19,12 @@ export async function POST(request: NextRequest) {
   const type = body?.type === "AMBASSADOR" ? "AMBASSADOR" : body?.type === "PARTNER" ? "PARTNER" : null;
   const name = typeof body?.name === "string" ? normalizeDisplayName(body.name) : "";
   const email = typeof body?.email === "string" ? normalizeEmail(body.email) : "";
-  const phone = typeof body?.phone === "string" ? normalizePhone(body.phone) : "";
+  const rawPhone = typeof body?.phone === "string" ? body.phone : "";
+  if (type === "PARTNER") {
+    const field = partnerContactError(name, email, rawPhone);
+    if (field) return NextResponse.json({ error: "INVALID_APPLICATION", field }, { status: 400 });
+  }
+  const phone = normalizePhone(type === "PARTNER" ? partnerPhoneDigits(rawPhone) : rawPhone);
   const age = Number(body?.age);
   const selectedEducationLevel = typeof body?.educationLevel === "string" ? body.educationLevel.trim() : "";
   const educationLevelOther = typeof body?.educationLevelOther === "string" ? body.educationLevelOther.trim() : "";
@@ -49,7 +55,7 @@ export async function POST(request: NextRequest) {
     phone.length > 40 ||
     details.length > 5000 ||
     !Number.isInteger(age) || age < 1 || age > 120 ||
-    (type === "PARTNER" && (phone.length < 8 || !educationLevel || educationLevel.length > 120 || educationSpecialty.length > 160 || !countryRegion || !partnerType || !workAreas.length || !supportServices.length || !experienceLevel || !Number.isInteger(experienceYears) || experienceYears < 0 || !availabilityType || (availabilityType === "PART_TIME" && (!weeklyHours || weeklyHours < 1 || weeklyHours > 168)) || !paymentMethods.length || (paymentMethods.includes("أخرى") && !otherPaymentMethod) || shortBio.length > 2000)) ||
+    (type === "PARTNER" && (!educationLevel || educationLevel.length > 120 || educationSpecialty.length > 160 || !countryRegion || !partnerType || !workAreas.length || !supportServices.length || !experienceLevel || !Number.isInteger(experienceYears) || experienceYears < 0 || !availabilityType || (availabilityType === "PART_TIME" && (!weeklyHours || weeklyHours < 1 || weeklyHours > 168)) || !paymentMethods.length || (paymentMethods.includes("أخرى") && !otherPaymentMethod) || shortBio.length > 2000)) ||
     (type === "AMBASSADOR" && !market)
   ) {
     return NextResponse.json({ error: "INVALID_APPLICATION" }, { status: 400 });
