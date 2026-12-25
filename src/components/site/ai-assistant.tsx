@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
@@ -295,21 +295,24 @@ export function CyberWeelAiAssistant() {
   }, [chat]);
 
   useEffect(() => {
-    const speechWindow = window as SpeechEnabledWindow;
-    setSpeechSupported(Boolean(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition));
+    const frame = window.requestAnimationFrame(() => {
+      const speechWindow = window as SpeechEnabledWindow;
+      setSpeechSupported(Boolean(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition));
+    });
 
     return () => {
+      window.cancelAnimationFrame(frame);
       recognitionRef.current?.abort();
       recognitionRef.current = null;
     };
   }, []);
 
-  useEffect(() => {
-    if (open) return;
+  const closeAssistant = useCallback(() => {
     recognitionRef.current?.abort();
     recognitionRef.current = null;
     setListening(false);
-  }, [open]);
+    setOpen(false);
+  }, []);
 
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("cyberweel:ai-assistant-state", {
@@ -366,11 +369,11 @@ export function CyberWeelAiAssistant() {
   useEffect(() => {
     if (!open) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") closeAssistant();
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [open]);
+  }, [open, closeAssistant]);
 
   async function toggleSpeechInput() {
     if (!speechSupported || !chat.privacyAccepted || busy) return;
@@ -598,9 +601,12 @@ export function CyberWeelAiAssistant() {
       <button
         type="button"
         onClick={() => {
-          const nextOpen = !open;
-          if (nextOpen) setServiceStatus("checking");
-          setOpen(nextOpen);
+          if (open) {
+            closeAssistant();
+          } else {
+            setServiceStatus("checking");
+            setOpen(true);
+          }
           window.setTimeout(() => inputRef.current?.focus(), 80);
         }}
         aria-label={arabicSite ? "فتح مساعد سايبرويل الذكي" : "Open CyberWeel AI Assistant"}
