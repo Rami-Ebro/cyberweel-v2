@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BadgeCheck, ChevronDown, Clock3, MessageSquareText, SlidersHorizontal, UserRound } from "lucide-react";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { DateText } from "@/components/ui/date-text";
@@ -83,7 +83,17 @@ export default function ReferralAdmin() {
   const [ambassadors, setAmbassadors] = useState<AmbassadorOption[]>([]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  const savingIds = useRef(new Set<string>());
+  const dirtyIds = useRef(new Set<string>());
+  const markDirty = useCallback((id: string, dirty: boolean) => {
+    if (dirty) dirtyIds.current.add(id);
+    else dirtyIds.current.delete(id);
+  }, []);
+  function canChangeFilters() {
+    if (savingIds.current.size) return false;
+    return !dirtyIds.current.size || window.confirm("توجد تعديلات غير محفوظة قد تفقد عند تغيير الفلاتر. هل تريد المتابعة؟");
+  }
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
   const latestRequest = useRef<AbortController | null>(null);
@@ -132,6 +142,7 @@ export default function ReferralAdmin() {
 
   function filter(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canChangeFilters()) return;
     setError("");
     setMessage("");
     const params = new URLSearchParams(new FormData(event.currentTarget) as never);
@@ -147,6 +158,7 @@ export default function ReferralAdmin() {
   }
 
   function resetFilters(form: HTMLFormElement | null) {
+    if (!canChangeFilters()) return;
     form?.reset();
     setError("");
     setMessage("");
@@ -162,7 +174,10 @@ export default function ReferralAdmin() {
   }
 
   async function saveReferral(referral: Referral, values: ReferralDraft) {
-    setBusyId(referral.id);
+    if (savingIds.current.has(referral.id)) return false;
+    savingIds.current.add(referral.id);
+    setBusyIds(new Set(savingIds.current));
+    latestRequest.current?.abort();
     setError("");
     setMessage("");
     try {
@@ -174,16 +189,14 @@ export default function ReferralAdmin() {
       const payload = await response.json();
       if (!response.ok) throw new Error(errorLabels[payload.error] || dashboardErrorMessage(payload.error, "تعذر حفظ الإحالة"));
       setItems((current) => current.map((item) => item.id === referral.id ? payload.referral : item));
-      setCollapsedIds((current) => {
-        const next = new Set(current);
-        next.add(referral.id);
-        return next;
-      });
       setMessage(`تم حفظ إحالة «${referral.name || "دون اسم"}» بنجاح.`);
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذر حفظ الإحالة");
+      return false;
     } finally {
-      setBusyId(null);
+      savingIds.current.delete(referral.id);
+      setBusyIds(new Set(savingIds.current));
     }
   }
 
@@ -238,7 +251,8 @@ export default function ReferralAdmin() {
           <ReferralEditor
             key={referral.id}
             referral={referral}
-            busy={busyId === referral.id}
+            busy={busyIds.has(referral.id)}
+            onDirtyChange={markDirty}
             collapsed={collapsedIds.has(referral.id)}
             onCollapse={() => setCollapsedIds((current) => new Set(current).add(referral.id))}
             onExpand={() => setCollapsedIds((current) => {
@@ -266,10 +280,14 @@ type ReferralDraft = {
   commissionStatus: CommissionStatus;
 };
 
-function ReferralEditor({ referral, busy, collapsed, onCollapse, onExpand, onSave }: { referral: Referral; busy: boolean; collapsed: boolean; onCollapse: () => void; onExpand: () => void; onSave: (referral: Referral, values: ReferralDraft) => Promise<void>; }) {
+function ReferralEditor({ referral, busy, collapsed, onCollapse, onExpand, onSave, onDirtyChange }: { referral: Referral; busy: boolean; collapsed: boolean; onCollapse: () => void; onExpand: () => void; onSave: (referral: Referral, values: ReferralDraft) => Promise<boolean>; onDirtyChange: (id: string, dirty: boolean) => void; }) {
   const [conversionBusy, setConversionBusy] = useState(false);
   const [conversionSucceeded, setConversionSucceeded] = useState(false);
   const [conversionError, setConversionError] = useState("");
+  const [sendInvite, setSendInvite] = useState(false);
+  const conversionInFlight = useRef(false);
+  const saveInFlight = useRef(false);
+  const conversionForm = useRef<HTMLFormElement>(null);
   const initialDraft = useMemo<ReferralDraft>(() => ({
     status: referral.status,
     adminDecision: referral.adminDecision || "PENDING_REVIEW",
@@ -280,33 +298,63 @@ function ReferralEditor({ referral, busy, collapsed, onCollapse, onExpand, onSav
     commissionCurrency: referral.commissionCurrency || referral.clientProject?.currency || "USD",
     commissionStatus: referral.commissionStatus,
   }), [referral]);
-  const [draft, setDraft] = useState<ReferralDraft>(initialDraft);
+  const [draftOverride, setDraftOverride] = useState<ReferralDraft | null>(null);
+  const draft = draftOverride ?? initialDraft;
   const hasUnsavedChanges = useMemo(() => JSON.stringify(draft) !== JSON.stringify(initialDraft), [draft, initialDraft]);
+  const editingLocked = busy || conversionBusy || conversionSucceeded;
+  function setDraft(update: (current: ReferralDraft) => ReferralDraft) {
+    if (saveInFlight.current || conversionInFlight.current || editingLocked) return;
+    setDraftOverride((current) => {
+      const next = update(current ?? initialDraft);
+      return JSON.stringify(next) === JSON.stringify(initialDraft) ? null : next;
+    });
+  }
+  useEffect(() => {
+    onDirtyChange(referral.id, hasUnsavedChanges);
+    if (!hasUnsavedChanges) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      onDirtyChange(referral.id, false);
+    };
+  }, [hasUnsavedChanges, onDirtyChange, referral.id]);
+
+  async function saveChanges() {
+    if (!hasUnsavedChanges || editingLocked || saveInFlight.current || conversionInFlight.current) return;
+    saveInFlight.current = true;
+    try {
+      if (await onSave(referral, draft)) setDraftOverride(null);
+    } finally {
+      saveInFlight.current = false;
+    }
+  }
   const owner = referral.ambassador?.user || referral.partner?.user;
   const contactLooksLikePhone = useMemo(() => /^[+\d][\d\s().-]{7,}$/.test((referral.contactMethod || "").trim()), [referral.contactMethod]);
   const conversionPhone = referral.phone || (contactLooksLikePhone ? referral.contactMethod || "" : "");
-  const canConvert = draft.status === "INTERESTED" && draft.adminDecision === "ACCEPTED" && Boolean(referral.email) && !referral.convertedClient;
+  const canConvert = referral.status === "INTERESTED" && referral.adminDecision === "ACCEPTED" && Boolean(referral.email) && !referral.convertedClient && !hasUnsavedChanges;
 
   function changeDecision(value: ReferralDecision) {
     setDraft((current) => ({ ...current, adminDecision: value, ...(["REJECTED", "CANCELLED"].includes(value) ? { commissionStatus: "NOT_ELIGIBLE" as const, commissionType: null, commissionAmount: null, commissionRate: null } : {}) }));
   }
 
-  async function convertToClient(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!canConvert) return;
+  async function convertToClient() {
+    const formElement = conversionForm.current;
+    if (!canConvert || editingLocked || conversionInFlight.current || saveInFlight.current || !formElement?.reportValidity()) return;
+    conversionInFlight.current = true;
     setConversionBusy(true);
     setConversionSucceeded(false);
     setConversionError("");
-    const form = new FormData(event.currentTarget);
+    const form = new FormData(formElement);
     const payload = Object.fromEntries(form.entries());
     try {
-      const saveResponse = await fetch("/api/admin/referrals", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: referral.id, ...draft }) });
-      const saveData = await saveResponse.json();
-      if (!saveResponse.ok) throw new Error(errorLabels[saveData.error] || dashboardErrorMessage(saveData.error, "تعذر حفظ بيانات الإحالة قبل التحويل"));
-      let response = await fetch("/api/admin/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, referralId: referral.id, sendInvite: true }) });
+      let response = await fetch("/api/admin/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, referralId: referral.id, sendInvite }) });
       let data = await response.json();
       if (data.error === "PHONE_MATCH_REQUIRES_CONFIRMATION" && window.confirm("رقم الهاتف مستخدم في حساب آخر. هل تريد المتابعة وربط التحويل بالبريد؟")) {
-        response = await fetch("/api/admin/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, referralId: referral.id, sendInvite: true, confirmPhoneDuplicate: true }) });
+        response = await fetch("/api/admin/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, referralId: referral.id, sendInvite, confirmPhoneDuplicate: true }) });
         data = await response.json();
       }
       if (!response.ok) throw new Error(dashboardErrorMessage(data.error, "تعذر تحويل الإحالة"));
@@ -320,6 +368,7 @@ function ReferralEditor({ referral, busy, collapsed, onCollapse, onExpand, onSav
     } catch (cause) {
       setConversionError(cause instanceof Error ? cause.message : "تعذر تحويل الإحالة");
     } finally {
+      conversionInFlight.current = false;
       setConversionBusy(false);
     }
   }
@@ -327,7 +376,7 @@ function ReferralEditor({ referral, busy, collapsed, onCollapse, onExpand, onSav
   if (collapsed) {
     const clientName = referral.convertedClient?.name || referral.name || referral.convertedClient?.email || "دون اسم";
     const decision = referral.adminDecision || "PENDING_REVIEW";
-    return <article className="rounded-2xl border border-[#E2DACB] bg-white p-5 shadow-sm"><div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center"><div className="grid flex-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"><SummaryFact label="اسم العميل" value={clientName} /><SummaryFact label="حالة الإحالة" value={<span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${statusColors[referral.status]}`}>{referralLabels[referral.status]}</span>} /><SummaryFact label="نتيجة القرار" value={decisionLabels[decision]} /><SummaryFact label="آخر تحديث" value={<DateText value={referral.updatedAt} withTime />} /></div><button type="button" aria-expanded="false" onClick={onExpand} className="flex shrink-0 items-center justify-center gap-2 rounded-xl border border-[#B89A5A] bg-[#FCFAF6] px-5 py-3 font-black text-[#9A7D43] transition hover:bg-[#F7F3EB]">عرض التفاصيل<ChevronDown className="h-4 w-4" /></button></div></article>;
+    return <article className="rounded-2xl border border-[#E2DACB] bg-white p-5 shadow-sm"><div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center"><div className="grid flex-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"><SummaryFact label="اسم العميل" value={clientName} /><SummaryFact label="حالة الإحالة" value={<span className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${statusColors[referral.status]}`}>{referralLabels[referral.status]}</span>} /><SummaryFact label="نتيجة القرار" value={decisionLabels[decision]} /><SummaryFact label="آخر تحديث" value={<DateText value={referral.updatedAt} withTime />} /></div>{hasUnsavedChanges && <span role="status" className="rounded-lg bg-amber-50 p-2 text-sm font-bold text-amber-800">تعديلات غير محفوظة</span>}<button type="button" aria-expanded="false" onClick={onExpand} className="flex shrink-0 items-center justify-center gap-2 rounded-xl border border-[#B89A5A] bg-[#FCFAF6] px-5 py-3 font-black text-[#9A7D43] transition hover:bg-[#F7F3EB]">عرض التفاصيل<ChevronDown className="h-4 w-4" /></button></div></article>;
   }
 
   return (
@@ -337,18 +386,18 @@ function ReferralEditor({ referral, busy, collapsed, onCollapse, onExpand, onSav
         <div className="flex items-start gap-3"><div className="grid gap-1 text-xs text-slate-500 sm:text-left"><span>{sourceLabels[referral.source || ""] || "إحالة مباشرة"} · {referral.contactMethod || "وسيلة التواصل غير محددة"}</span><span>{owner ? `عن طريق ${owner.name || owner.email}` : "دون مسوّق مرتبط"} · <DateText value={referral.createdAt} /></span></div><button type="button" aria-expanded="true" onClick={onCollapse} className="flex shrink-0 items-center gap-1 rounded-lg border border-[#D8D2C4] bg-white px-3 py-2 text-xs font-black text-slate-600 hover:bg-[#F7F3EB]">طي التفاصيل<ChevronDown className="h-4 w-4 rotate-180" /></button></div>
       </header>
 
-      {referral.convertedClient ? <section className="m-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4"><h3 className="font-black text-emerald-900">بيانات العميل</h3><p className="mt-2 text-sm text-emerald-800">تم التحويل وربط الإحالة بالعميل {referral.convertedClient.name || referral.convertedClient.email}.</p></section> : <form id={`convert-${referral.id}`} onSubmit={convertToClient} className="m-5 grid gap-3 rounded-2xl border border-[#D8D2C4] bg-[#FCFAF6] p-4 md:grid-cols-2"><div className="md:col-span-2"><h3 className="font-black">بيانات العميل</h3><p className="mt-1 text-sm text-slate-600">البيانات من الإحالة مباشرة. راجعها وعدّلها فقط إذا لزم الأمر.</p></div><label className="grid gap-1 text-sm font-bold">الاسم<input name="name" required defaultValue={referral.name || ""} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label><label className="grid gap-1 text-sm font-bold">البريد<input name="email" type="email" required defaultValue={referral.email || ""} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label><label className="grid gap-1 text-sm font-bold">الهاتف<input name="phone" defaultValue={conversionPhone} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label><label className="grid gap-1 text-sm font-bold">الشركة<input name="company" defaultValue={referral.company || ""} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label>{!contactLooksLikePhone && referral.contactMethod && <div className="md:col-span-2 rounded-xl border border-[#E5DED0] bg-white p-3 text-sm"><span className="font-bold">وسيلة التواصل الأصلية: </span><span>{referral.contactMethod}</span></div>}<label className="grid gap-1 text-sm font-bold">اللغة<select name="preferredLanguage" defaultValue="ar" className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal"><option value="ar">العربية</option><option value="en">English</option></select></label><label className="grid gap-1 text-sm font-bold">ملاحظات العميل / الاحتياج<textarea name="internalNotes" defaultValue={referral.notes || ""} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label></form>}
+      {referral.convertedClient ? <section className="m-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4"><h3 className="font-black text-emerald-900">بيانات العميل</h3><p className="mt-2 text-sm text-emerald-800">تم التحويل وربط الإحالة بالعميل {referral.convertedClient.name || referral.convertedClient.email}.</p></section> : <form ref={conversionForm} onSubmit={(event) => event.preventDefault()} className="m-5 grid gap-3 rounded-2xl border border-[#D8D2C4] bg-[#FCFAF6] p-4 md:grid-cols-2"><div className="md:col-span-2"><h3 className="font-black">بيانات العميل</h3><p className="mt-1 text-sm text-slate-600">البيانات من الإحالة مباشرة. راجعها وعدّلها فقط إذا لزم الأمر.</p></div><label className="grid gap-1 text-sm font-bold">الاسم<input name="name" required defaultValue={referral.name || ""} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label><label className="grid gap-1 text-sm font-bold">البريد<input name="email" type="email" required defaultValue={referral.email || ""} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label><label className="grid gap-1 text-sm font-bold">الهاتف<input name="phone" defaultValue={conversionPhone} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label><label className="grid gap-1 text-sm font-bold">الشركة<input name="company" defaultValue={referral.company || ""} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label>{!contactLooksLikePhone && referral.contactMethod && <div className="md:col-span-2 rounded-xl border border-[#E5DED0] bg-white p-3 text-sm"><span className="font-bold">وسيلة التواصل الأصلية: </span><span>{referral.contactMethod}</span></div>}<label className="grid gap-1 text-sm font-bold">اللغة<select name="preferredLanguage" defaultValue="ar" className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal"><option value="ar">العربية</option><option value="en">English</option></select></label><label className="grid gap-1 text-sm font-bold">ملاحظات العميل / الاحتياج<textarea name="internalNotes" defaultValue={referral.notes || ""} className="rounded-xl border border-[#D8D2C4] bg-white p-3 font-normal" /></label></form>}
 
       <div className="grid gap-5 p-5 pt-0 xl:grid-cols-2">
-        <section className="rounded-2xl border border-sky-100 bg-sky-50/40 p-4"><SectionTitle icon={MessageSquareText} title="حالة التواصل" subtitle="ما المرحلة الحالية مع العميل؟" /><label className="mt-4 grid gap-2 text-sm font-bold">حالة الإحالة<select disabled={Boolean(referral.convertedClient)} value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value as ReferralStatus }))} className="rounded-xl border border-sky-200 bg-white p-3 font-normal disabled:opacity-60">{(Object.keys(referralLabels) as ReferralStatus[]).filter((status) => status !== "CONVERTED" || Boolean(referral.convertedClient)).map((status) => <option key={status} value={status}>{referralLabels[status]}</option>)}</select></label>{referral.sourcePath && <p className="mt-4 text-xs leading-6 text-slate-500">مسار المصدر: <span dir="ltr">{referral.sourcePath}</span></p>}</section>
-        <section className="rounded-2xl border border-amber-100 bg-amber-50/40 p-4"><SectionTitle icon={BadgeCheck} title="قرار الإدارة" subtitle="قرار مستقل عن مسار التواصل." /><label className="mt-4 grid gap-2 text-sm font-bold">القرار<select value={draft.adminDecision} onChange={(event) => changeDecision(event.target.value as ReferralDecision)} className="rounded-xl border border-amber-200 bg-white p-3 font-normal">{(Object.keys(decisionLabels) as ReferralDecision[]).filter((decision) => decision !== "CONVERTED_TO_CLIENT" || Boolean(referral.convertedClient)).map((decision) => <option key={decision} value={decision}>{decisionLabels[decision]}</option>)}</select></label><label className="mt-3 grid gap-2 text-sm font-bold">ملاحظات الإدارة<textarea value={draft.adminNotes} onChange={(event) => setDraft((current) => ({ ...current, adminNotes: event.target.value }))} rows={4} placeholder="تفاصيل التواصل أو سبب القرار عند الحاجة" className="resize-y rounded-xl border border-amber-200 bg-white p-3 font-normal" /></label></section>
+        <section className="rounded-2xl border border-sky-100 bg-sky-50/40 p-4"><SectionTitle icon={MessageSquareText} title="حالة التواصل" subtitle="ما المرحلة الحالية مع العميل؟" /><label className="mt-4 grid gap-2 text-sm font-bold">حالة الإحالة<select disabled={editingLocked || Boolean(referral.convertedClient)} value={draft.status} onChange={(event) => setDraft((current) => ({ ...current, status: event.target.value as ReferralStatus }))} className="rounded-xl border border-sky-200 bg-white p-3 font-normal disabled:opacity-60">{(Object.keys(referralLabels) as ReferralStatus[]).filter((status) => status !== "CONVERTED" || Boolean(referral.convertedClient)).map((status) => <option key={status} value={status}>{referralLabels[status]}</option>)}</select></label>{referral.sourcePath && <p className="mt-4 text-xs leading-6 text-slate-500">مسار المصدر: <span dir="ltr">{referral.sourcePath}</span></p>}</section>
+        <section className="rounded-2xl border border-amber-100 bg-amber-50/40 p-4"><SectionTitle icon={BadgeCheck} title="قرار الإدارة" subtitle="قرار مستقل عن مسار التواصل." /><label className="mt-4 grid gap-2 text-sm font-bold">القرار<select disabled={editingLocked} value={draft.adminDecision} onChange={(event) => changeDecision(event.target.value as ReferralDecision)} className="rounded-xl border border-amber-200 bg-white p-3 font-normal">{(Object.keys(decisionLabels) as ReferralDecision[]).filter((decision) => decision !== "CONVERTED_TO_CLIENT" || Boolean(referral.convertedClient)).map((decision) => <option key={decision} value={decision}>{decisionLabels[decision]}</option>)}</select></label><label className="mt-3 grid gap-2 text-sm font-bold">ملاحظات الإدارة<textarea disabled={editingLocked} value={draft.adminNotes} onChange={(event) => setDraft((current) => ({ ...current, adminNotes: event.target.value }))} rows={4} placeholder="تفاصيل التواصل أو سبب القرار عند الحاجة" className="resize-y rounded-xl border border-amber-200 bg-white p-3 font-normal" /></label></section>
       </div>
 
       {referral.notes && <section className="mx-5 mb-5 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4"><SectionTitle icon={MessageSquareText} title="تفاصيل الطلب" subtitle="المعلومات التي قدّمها العميل أو ولّدها مسار المصدر." /><p className="mt-4 whitespace-pre-wrap break-words rounded-xl bg-white p-4 text-sm leading-7 text-slate-700">{referral.notes}</p></section>}
 
-      {!referral.convertedClient && <section className="mx-5 mb-5 rounded-2xl border border-[#D8D2C4] bg-[#FCFAF6] p-4"><div className="flex flex-wrap items-center justify-between gap-4"><p className="rounded-xl border border-[#B89A5A] bg-[#FFF8E8] px-4 py-3 text-sm font-black text-[#7A5E27] shadow-sm">سيتم إرسال دعوة الدخول تلقائيًا إلى بريد العميل عند التحويل.</p><button form={`convert-${referral.id}`} type="submit" disabled={!canConvert || conversionBusy || conversionSucceeded} className="rounded-xl bg-[#B89A5A] px-6 py-3 font-black text-[#111827] transition hover:bg-[#C6AA69] disabled:cursor-not-allowed disabled:opacity-50">{conversionBusy ? "جارٍ التحويل..." : conversionSucceeded ? "تم التحويل ✓" : "تحويل إلى عميل"}</button></div>{!canConvert && <p className="mt-3 text-xs font-bold text-amber-800">لإتاحة التحويل اختر حالة «مهتم» وقرار «مقبولة».</p>}{conversionError && <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-bold text-rose-800">{conversionError}</p>}</section>}
+      {!referral.convertedClient && <section className="mx-5 mb-5 rounded-2xl border border-[#D8D2C4] bg-[#FCFAF6] p-4"><div className="flex flex-wrap items-center justify-between gap-4"><label className="flex items-center gap-2 rounded-xl border border-[#B89A5A] bg-[#FFF8E8] px-4 py-3 text-sm font-black text-[#7A5E27] shadow-sm"><input type="checkbox" checked={sendInvite} disabled={editingLocked} onChange={(event) => setSendInvite(event.target.checked)} />إرسال دعوة الدخول عند التحويل (اختياري)</label><button type="button" onClick={() => void convertToClient()} disabled={!canConvert || editingLocked} className="rounded-xl bg-[#B89A5A] px-6 py-3 font-black text-[#111827] transition hover:bg-[#C6AA69] disabled:cursor-not-allowed disabled:opacity-50">{conversionBusy ? "جارٍ التحويل..." : conversionSucceeded ? "تم التحويل ✓" : "تحويل إلى عميل"}</button></div>{!canConvert && <p className="mt-3 text-xs font-bold text-amber-800">{hasUnsavedChanges ? "احفظ تغييرات الإحالة أولًا قبل التحويل." : "لإتاحة التحويل احفظ حالة «مهتم» وقرار «مقبولة» وتأكد من وجود البريد الإلكتروني."}</p>}{conversionError && <p role="alert" className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm font-bold text-rose-800">{conversionError}</p>}</section>}
 
-      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-[#EEE7DA] px-5 py-4"><div className="flex items-center gap-2 text-xs text-slate-500"><Clock3 className="h-4 w-4" />{referral.updatedBy ? <span>آخر تعديل: {referral.updatedBy.name || referral.updatedBy.email} · <DateText value={referral.updatedAt} withTime /></span> : <span>لم يُسجّل تعديل إداري بعد</span>}</div>{(!canConvert && !referral.convertedClient && hasUnsavedChanges) && <button disabled={busy} onClick={() => void onSave(referral, draft)} className="rounded-xl bg-[#111827] px-6 py-3 font-black text-white transition hover:bg-[#1F2937] disabled:cursor-wait disabled:opacity-50">{busy ? "جارٍ الحفظ..." : "حفظ التغييرات"}</button>}{referral.convertedClient && hasUnsavedChanges && <button disabled={busy} onClick={() => void onSave(referral, draft)} className="rounded-xl bg-[#111827] px-6 py-3 font-black text-white transition hover:bg-[#1F2937] disabled:cursor-wait disabled:opacity-50">{busy ? "جارٍ الحفظ..." : "حفظ التعديلات الإدارية"}</button>}</footer>
+      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-[#EEE7DA] px-5 py-4"><div className="flex items-center gap-2 text-xs text-slate-500"><Clock3 className="h-4 w-4" />{referral.updatedBy ? <span>آخر تعديل: {referral.updatedBy.name || referral.updatedBy.email} · <DateText value={referral.updatedAt} withTime /></span> : <span>لم يُسجّل تعديل إداري بعد</span>}</div><div className="flex flex-wrap items-center gap-3">{hasUnsavedChanges && <p role="status" className="rounded-lg bg-amber-50 p-2 text-sm font-bold text-amber-800">تعديلات غير محفوظة</p>}<button type="button" disabled={!hasUnsavedChanges || editingLocked} onClick={() => void saveChanges()} className="rounded-xl bg-[#111827] px-6 py-3 font-black text-white transition hover:bg-[#1F2937] disabled:cursor-not-allowed disabled:opacity-50">{busy ? "جارٍ الحفظ..." : referral.convertedClient ? "حفظ التعديلات الإدارية" : "حفظ التغييرات"}</button></div></footer>
     </article>
   );
 }
