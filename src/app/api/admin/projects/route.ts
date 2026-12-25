@@ -3,15 +3,8 @@ import { currentAdminAccess } from "@/lib/admin-permissions";
 import { rewardRateForNewProject, syncStageReward } from "@/lib/ambassador-rewards";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { db } from "@/lib/db";
+import { createFirstStageInvoice, projectCreationStages } from "@/lib/first-stage-invoice";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
-
-function normalizeDigits(value: string) {
-  const arabic = "٠١٢٣٤٥٦٧٨٩";
-  const eastern = "۰۱۲۳۴۵۶۷۸۹";
-  return value
-    .replace(/[٠-٩]/g, (digit) => String(arabic.indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String(eastern.indexOf(digit)));
-}
 
 function stringList(value: unknown) {
   if (Array.isArray(value)) {
@@ -49,36 +42,6 @@ function parseLinks(value: unknown) {
   };
 }
 
-function stageNames(value: unknown) {
-  return typeof value === "string"
-    ? value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 30)
-    : [];
-}
-
-function stageAmount(line: string) {
-  const normalized = normalizeDigits(line).trim();
-  const explicit = normalized.match(/(?:\$\s*([0-9][0-9.,]*)|([0-9][0-9.,]*)\s*(?:\$|USD|EUR|SYP|TRY|دولار|دولارات|يورو|ليرة)|^([0-9][0-9.,]*)(?:\s|$))/i);
-  const raw = explicit?.[1] || explicit?.[2] || explicit?.[3] || "";
-  const amount = Number(raw.replace(/,/g, ""));
-  return Number.isFinite(amount) && amount > 0 && amount <= 9_999_999_999.99 ? amount : null;
-}
-
-function stageDrafts(stagesValue: unknown, financialPlanValue: unknown, currency: string) {
-  const names = stageNames(stagesValue);
-  const financialLines = typeof financialPlanValue === "string"
-    ? financialPlanValue.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-    : [];
-  const amounts = financialLines.map(stageAmount);
-  if (!names.length) return { stages: [], error: "أضف مرحلة واحدة على الأقل للمشروع." };
-  if (names.length !== amounts.length || amounts.some((amount) => amount === null)) {
-    return { stages: [], error: "كل مرحلة تحتاج مبلغًا صحيحًا واحدًا. راجع أسماء المراحل ومبالغها ثم أعد الحفظ." };
-  }
-  return {
-    stages: names.map((name, index) => ({ name: name.slice(0, 160), amount: amounts[index] as number, currency })),
-    error: null as string | null,
-  };
-}
-
 export async function POST(request: NextRequest) {
   if (!hasTrustedOrigin(request)) return invalidOriginResponse();
   const access = await currentAdminAccess(request);
@@ -94,7 +57,7 @@ export async function POST(request: NextRequest) {
   const dueAt = body?.dueAt ? new Date(body.dueAt) : null;
   const requestedReferralId = typeof body?.referralId === "string" ? body.referralId.trim() : "";
   const parsedLinks = parseLinks(body?.links);
-  const parsedStages = stageDrafts(body?.stages, body?.financialPlan, currency);
+  const parsedStages = projectCreationStages(body?.stages, body?.financialPlan, currency);
 
   if (!clientId) return NextResponse.json({ error: "اختر العميل صاحب المشروع." }, { status: 400 });
   if (title.length < 2) return NextResponse.json({ error: "اسم المشروع مطلوب." }, { status: 400 });
@@ -179,25 +142,6 @@ export async function POST(request: NextRequest) {
 
       if (!firstStage) throw new Error("FIRST_STAGE_MISSING");
 
-      const invoiceYear = project.createdAt.getUTCFullYear();
-      const sequence = await tx.invoiceSequence.upsert({
-        where: { year: invoiceYear },
-        create: { year: invoiceYear, lastNumber: 1 },
-        update: { lastNumber: { increment: 1 } },
-      });
-      const firstInvoiceNumber = `CW-${invoiceYear}-${String(sequence.lastNumber).padStart(4, "0")}`;
-      await tx.clientInvoice.create({
-        data: {
-          projectId: project.id,
-          number: firstInvoiceNumber,
-          type: "STANDARD",
-          amount: firstStage.amount,
-          currency: firstStage.currency,
-          status: "DUE",
-          dueAt: project.createdAt,
-        },
-      });
-
       await tx.clientNotification.create({
         data: {
           clientId,
@@ -206,14 +150,7 @@ export async function POST(request: NextRequest) {
           section: "projects",
         },
       });
-      await tx.clientNotification.create({
-        data: {
-          clientId,
-          title: "مطالبة دفع للمرحلة الأولى",
-          body: `${title} — ${firstStage.name} — ${firstStage.amount} ${firstStage.currency} — ${firstInvoiceNumber}`,
-          section: "invoices",
-        },
-      });
+      const firstInvoiceNumber = await createFirstStageInvoice(tx, project, firstStage);
 
       await writeAdminAudit(tx, {
         actorId: access.userId,

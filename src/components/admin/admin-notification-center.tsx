@@ -36,13 +36,14 @@ export function AdminNotificationCenter() {
       if (document.visibilityState === "visible") void loadNotifications();
     };
 
-    void loadNotifications();
+    const initialLoadId = window.setTimeout(refresh, 0);
     const intervalId = window.setInterval(refreshWhenVisible, 25_000);
     window.addEventListener("admin-notifications-refresh", refresh);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refreshWhenVisible);
 
     return () => {
+      window.clearTimeout(initialLoadId);
       window.clearInterval(intervalId);
       window.removeEventListener("admin-notifications-refresh", refresh);
       window.removeEventListener("focus", refresh);

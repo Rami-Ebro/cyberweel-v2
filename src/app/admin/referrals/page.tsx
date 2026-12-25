@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { BadgeCheck, ChevronDown, Clock3, MessageSquareText, SlidersHorizontal, UserRound } from "lucide-react";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { DateText } from "@/components/ui/date-text";
@@ -63,6 +63,12 @@ const sourceLabels: Record<string, string> = {
   MANUAL: "إدخال يدوي من الإدارة",
   AI_CHAT: "المساعد الذكي",
 };
+function sourceFromSearch(search: string) {
+  const candidates = new URLSearchParams(search).getAll("source");
+  return candidates.length === 1 && Object.prototype.hasOwnProperty.call(sourceLabels, candidates[0])
+    ? candidates[0] : "";
+}
+
 const statusColors: Record<ReferralStatus, string> = {
   NEW: "bg-sky-50 text-sky-800",
   CONTACTED: "bg-violet-50 text-violet-800",
@@ -80,18 +86,48 @@ export default function ReferralAdmin() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const latestRequest = useRef<AbortController | null>(null);
+  const [appliedSource, setAppliedSource] = useState(() => typeof window === "undefined" ? "" : sourceFromSearch(window.location.search));
   const [activeFilterCount, setActiveFilterCount] = useState(0);
 
+  function syncSource(source: string) {
+    const url = new URL(window.location.href);
+    if (source) url.searchParams.set("source", source);
+    else url.searchParams.delete("source");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    setAppliedSource(source);
+  }
+
   async function load(query = "") {
-    const response = await fetch(`/api/admin/referrals?${query}`, { cache: "no-store" });
+    latestRequest.current?.abort();
+    const controller = new AbortController();
+    latestRequest.current = controller;
+    const { signal } = controller;
+    const response = await fetch(`/api/admin/referrals?${query}`, { cache: "no-store", signal });
     const payload = await response.json();
+    signal.throwIfAborted();
     if (!response.ok) throw new Error(dashboardErrorMessage(payload.error, "تعذر تحميل الإحالات"));
     setItems(payload.referrals || []);
     setAmbassadors(payload.ambassadors || []);
   }
 
   useEffect(() => {
-    void Promise.resolve().then(() => load()).catch((cause) => setError(cause instanceof Error ? cause.message : "تعذر تحميل الإحالات"));
+    const source = sourceFromSearch(window.location.search);
+    const query = source ? new URLSearchParams({ source }).toString() : "";
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      await load(query);
+      if (!active) return;
+      setAppliedSource(source);
+      setActiveFilterCount(source ? 1 : 0);
+    }).catch((cause) => {
+      if (active && !(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر تحميل الإحالات");
+    });
+    return () => {
+      active = false;
+      latestRequest.current?.abort();
+    };
   }, []);
 
   function filter(event: FormEvent<HTMLFormElement>) {
@@ -99,20 +135,30 @@ export default function ReferralAdmin() {
     setError("");
     setMessage("");
     const params = new URLSearchParams(new FormData(event.currentTarget) as never);
-    setActiveFilterCount([...params.values()].filter((value) => value.trim().length > 0).length);
     void load(params.toString())
-      .then(() => setFiltersOpen(false))
-      .catch((cause) => setError(cause instanceof Error ? cause.message : "تعذر تطبيق الفلاتر"));
+      .then(() => {
+        syncSource(params.get("source") || "");
+        setActiveFilterCount([...params.values()].filter((value) => value.trim().length > 0).length);
+        setFiltersOpen(false);
+      })
+      .catch((cause) => {
+        if (!(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر تطبيق الفلاتر");
+      });
   }
 
   function resetFilters(form: HTMLFormElement | null) {
     form?.reset();
     setError("");
     setMessage("");
-    setActiveFilterCount(0);
     void load()
-      .then(() => setFiltersOpen(false))
-      .catch((cause) => setError(cause instanceof Error ? cause.message : "تعذر إعادة ضبط الفلاتر"));
+      .then(() => {
+        syncSource("");
+        setActiveFilterCount(0);
+        setFiltersOpen(false);
+      })
+      .catch((cause) => {
+        if (!(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر إعادة ضبط الفلاتر");
+      });
   }
 
   async function saveReferral(referral: Referral, values: ReferralDraft) {
@@ -173,7 +219,7 @@ export default function ReferralAdmin() {
             <option value="">كل السفراء</option>
             {ambassadors.map((ambassador) => <option key={ambassador.id} value={ambassador.id}>{ambassador.user.name || ambassador.user.email}</option>)}
           </select>
-          <select name="source" className="rounded-xl border border-[#D8D2C4] p-3">
+          <select name="source" defaultValue={appliedSource} className="rounded-xl border border-[#D8D2C4] p-3">
             <option value="">كل مصادر الإحالة</option>
             {Object.entries(sourceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>

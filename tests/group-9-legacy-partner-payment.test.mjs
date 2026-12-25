@@ -45,6 +45,7 @@ function dependencies(db, audit = [], access = { userId: "admin-1", isOwner: tru
     "@/lib/admin-user-profile": {},
     "@/lib/ambassador-rewards": { syncStageReward: fail, rewardRateForNewProject: fail },
     "@/lib/legacy-partner-payment-policy": { legacyPartnerPaymentError },
+    "@/lib/first-stage-invoice": load("src/lib/first-stage-invoice.ts"),
     "@/lib/request-security": { hasTrustedOrigin: (r) => r.headers.get("origin") === r.nextUrl.origin, invalidOriginResponse: () => NextResponse.json({}, { status: 403 }) },
   };
 }
@@ -56,12 +57,14 @@ function legacyStore() {
   const db = {
     user: { findFirst: async () => ({ id: "client-1" }) },
     partner: { findMany: async ({ where }) => where.id.in.map((id) => ({ id })), count: async ({ where }) => where.id.in.length, findUnique: async () => ({ id: "partner-1", status: "ACTIVE", user: { isActive: true } }) },
-    clientProject: { findUnique: async () => project, create: async ({ data }) => create("clientProject", data), update: async ({ data }) => { writes.push({ model: "clientProject", data: json(data) }); Object.assign(project, data); return project; } },
+    clientProject: { findUnique: async () => project, create: async ({ data }) => ({ ...create("clientProject", data), createdAt: new Date("2026-08-01T00:00:00Z") }), update: async ({ data }) => { writes.push({ model: "clientProject", data: json(data) }); Object.assign(project, data); return project; } },
     partnerProject: {
       findFirst: async () => null,
       create: async ({ data }) => { const row = create("partnerProject", data); assignments.push(row); return row; },
       updateMany: async ({ data }) => { writes.push({ model: "partnerProject", data: json(data) }); for (const row of assignments) Object.assign(row, data); return { count: assignments.length }; },
     },
+    invoiceSequence: { upsert: async () => ({ lastNumber: 1 }) },
+    clientInvoice: { create: async ({ data }) => create("clientInvoice", data) },
     clientNotification: { create: async ({ data }) => create("notification", data) },
     projectStage: { findMany: async () => [], create: async ({ data }) => create("projectStage", data) },
     partnerReferral: { findMany: async () => [] },
@@ -277,8 +280,35 @@ test("canonical and client-admin project creation do not write partner financial
     assert.equal(store.assignments.length, 0);
     assert.equal(store.writes[0].data.paymentStatus, undefined);
     assert.equal(store.writes[0].data.paidAt, undefined);
+    const invoices = store.writes.filter((w) => w.model === "clientInvoice");
+    assert.equal(invoices.length, 1, "Both creation routes issue exactly one first-stage invoice");
+    assert.equal(invoices[0].data.status, "DUE");
+    assert.equal(invoices[0].data.amount, 100);
+    assert.equal(invoices[0].data.currency, "USD");
+    assert.equal(invoices[0].data.paidAt, undefined);
+    assert.equal(store.writes.filter((w) => w.model === "projectStage")[0].data.position, 1);
+    assert.equal(store.writes.filter((w) => w.model === "notification" && w.data.section === "invoices").length, 1);
+    assert.equal(store.audit.filter((e) => e.action === "PROJECT_CREATED").length, 1);
   }
 });
+
+const projectCreationRoutes = ["src/app/api/admin/projects/route.ts", "src/app/api/admin/clients/[clientId]/route.ts"];
+for (const file of projectCreationRoutes) {
+  for (const invalid of [
+    { stages: "" }, { financialPlan: "-100 USD\n200 USD" }, { financialPlan: "0\n200" },
+    { financialPlan: "0.001\n200" }, { financialPlan: "100 EUR\n200 USD" },
+    { financialPlan: "100\n\n200" }, { financialPlan: "100\n200\n300" },
+    { financialPlan: "1,2,3\n200" },
+  ]) {
+    test(`${file} rejects invalid stage plan ${JSON.stringify(invalid)} without writes`, async () => {
+      const store = legacyStore();
+      const route = load(file, store.deps);
+      const response = await route.POST(request({ action: "project", clientId: "client-1", title: "Client project", stages: "Design\nDelivery", financialPlan: "100\n200", currency: "USD", ...invalid }, "POST"), { params: Promise.resolve({ clientId: "client-1" }) });
+      assert.equal(response.status, 400);
+      assert.equal(store.writes.length, 0);
+    });
+  }
+}
 
 test("partner progress ignores injected payment fields and dues prefer modern assignments", async () => {
   const h = modernHarness();
