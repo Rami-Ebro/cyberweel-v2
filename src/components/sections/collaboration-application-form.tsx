@@ -1,5 +1,6 @@
 "use client";
 
+import { partnerContactError, partnerPhoneDigits } from "@/lib/partner-contact";
 import { FormEvent, useRef, useState } from "react";
 import { Check, Copy, Facebook, Instagram, Linkedin, MessageCircle, MoreHorizontal, Send } from "lucide-react";
 import { dashboardErrorMessage } from "@/lib/dashboard-labels";
@@ -23,12 +24,33 @@ function PartnerWizard({ arabic }: { arabic: boolean }) {
   const [shareCopied, setShareCopied] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
+  const sending = useRef(false);
+
+  function contactError(field: string) {
+    const messages: Record<string, string> = {
+      name: arabic ? "أدخل الاسم الكامل." : "Enter your full name.",
+      email: arabic ? "تحقق من عنوان البريد الإلكتروني." : "Check your email address.",
+      phone: arabic ? "أدخل رقم هاتف من 8 أرقام على الأقل دون حروف." : "Enter at least 8 phone digits without letters.",
+    };
+    setStep(1);
+    setState("error");
+    setErrorMessage(messages[field]);
+    requestAnimationFrame(() => formRef.current?.querySelector<HTMLInputElement>(`input[name="${field}"]`)?.focus());
+  }
+
+  function validContact(form: FormData) {
+    const problem = partnerContactError(String(form.get("name") ?? ""), String(form.get("email") ?? ""), String(form.get("phone") ?? ""));
+    if (problem) contactError(problem);
+    return !problem;
+  }
+
   function next() {
     const form = formRef.current;
-    if (!form) return;
+    if (!form || sending.current || step >= 5) return;
+    if (step === 1 && !validContact(new FormData(form))) return;
     const fields = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[data-step="${step}"]`));
     if (!fields.every((field) => field.reportValidity())) return;
-    const requiredGroup = step === 2 ? ["workAreas", "supportServices"] : step === 5 ? ["paymentMethods"] : [];
+    const requiredGroup = step === 2 ? ["workAreas", "supportServices"] : [];
     for (const name of requiredGroup) {
       if (!form.querySelector<HTMLInputElement>(`input[name="${name}"]:checked`)) {
         form.querySelector<HTMLInputElement>(`input[name="${name}"]`)?.focus();
@@ -42,31 +64,53 @@ function PartnerWizard({ arabic }: { arabic: boolean }) {
     setStep((value) => Math.min(5, value + 1));
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (step < 5) return next();
-    const form = new FormData(event.currentTarget);
-    if (!form.getAll("paymentMethods").length) {
-      setErrorMessage("اختر طريقة دفع واحدة على الأقل.");
+  async function submit() {
+    const element = formRef.current;
+    if (step !== 5 || !element || sending.current) return;
+    const form = new FormData(element);
+    if (!validContact(form) || !element.reportValidity()) return;
+    const methods = form.getAll("paymentMethods");
+    if (!methods.length || (methods.includes("أخرى") && !String(form.get("otherPaymentMethod") ?? "").trim())) {
+      setErrorMessage(arabic ? "اختر طريقة دفع وأكمل تفاصيلها." : "Choose a payment method and complete its details.");
       return setState("error");
     }
+    sending.current = true;
     setState("sending");
     setErrorMessage("");
-    const body = Object.fromEntries(form.entries()) as Record<string, FormDataEntryValue>;
-    const response = await fetch("/api/applications", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...body, type: "PARTNER", workAreas: form.getAll("workAreas"), supportServices: form.getAll("supportServices"), paymentMethods: form.getAll("paymentMethods") }),
-    });
-    const result = await response.json().catch(() => null) as { message?: string } | null;
-    if (response.ok) {
-      setState("done");
-      return;
+    try {
+      const response = await fetch("/api/applications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...Object.fromEntries(form.entries()), type: "PARTNER",
+          phone: partnerPhoneDigits(String(form.get("phone") ?? "")),
+          workAreas: form.getAll("workAreas"), supportServices: form.getAll("supportServices"), paymentMethods: methods,
+        }),
+      });
+      const result = await response.json().catch(() => null);
+      if (response.ok && result?.ok === true) return setState("done");
+      setState("error");
+      if (response.status === 429) {
+        const seconds = Number(response.headers.get("Retry-After"));
+        if (Number.isFinite(seconds) && seconds > 0) {
+          const minutes = Math.ceil(seconds / 60);
+          setErrorMessage(arabic ? `تكررت المحاولات. أعد المحاولة بعد ${minutes} دقيقة.` : `Too many attempts. Retry in ${minutes} min.`);
+        } else {
+          setErrorMessage(arabic ? "تكررت المحاولات. حاول لاحقاً." : "Too many attempts. Try again later.");
+        }
+      } else if (result?.error === "INVALID_APPLICATION") {
+        if (["name", "email", "phone"].includes(result.field)) return contactError(result.field);
+        setErrorMessage(arabic ? "راجع الحقول الإلزامية في الخطوات السابقة." : "Check all required fields in the previous steps.");
+      } else {
+        setErrorMessage(arabic ? dashboardErrorMessage(result?.message, "تعذر إرسال الطلب. حاول مرة أخرى.")
+          : result?.message || "The application could not be submitted. Please try again.");
+      }
+    } catch {
+      setErrorMessage(arabic ? "تعذر تأكيد استلام الطلب. تحقق من الاتصال." : "Unable to confirm receipt. Check your connection.");
+      setState("error");
+    } finally {
+      sending.current = false;
     }
-    setErrorMessage(arabic
-      ? dashboardErrorMessage(result?.message, "تعذر إرسال الطلب. حاول مرة أخرى.")
-      : result?.message || "The application could not be submitted. Please try again.");
-    setState("error");
   }
 
   function partnerShareContent() {
@@ -128,12 +172,12 @@ function PartnerWizard({ arabic }: { arabic: boolean }) {
 
   const titles = ["البيانات الأساسية", "معلومات العمل", "القدرة والتفرغ", "نبذة قصيرة", "معلومات الدفع"];
   const field = "w-full rounded-xl border bg-white p-3 outline-none focus:border-ink";
-  return <form ref={formRef} onSubmit={submit} className="space-y-6">
+  return <form ref={formRef} onSubmit={(event) => event.preventDefault()} className="space-y-6">
     <div aria-label="تقدم التسجيل"><div className="mb-2 flex items-center justify-between text-sm font-bold"><span>{titles[step - 1]}</span><span>{step} / 5</span></div><div className="h-2 overflow-hidden rounded-full bg-stone-200"><div className="h-full bg-gold transition-all" style={{ width: `${step / 5 * 100}%` }} /></div></div>
     <section className={step === 1 ? "grid gap-4 sm:grid-cols-2" : "hidden"}>
       <input data-step="1" required name="name" maxLength={120} placeholder="الاسم الكامل" className={field} />
       <input data-step="1" required type="email" name="email" maxLength={254} placeholder="البريد الإلكتروني" className={field} />
-      <input data-step="1" required name="phone" maxLength={40} placeholder="رقم الهاتف" className={field} />
+      <input data-step="1" required type="tel" autoComplete="tel" name="phone" maxLength={40} placeholder="رقم الهاتف" className={field} />
       <input data-step="1" required type="number" min="1" max="120" name="age" inputMode="numeric" placeholder="العمر" className={field} />
       <input data-step="1" required name="countryRegion" maxLength={120} placeholder="الدولة / المنطقة" className={field} />
       <select data-step="1" required name="partnerType" defaultValue="" className={`${field} sm:col-span-2`}><option value="" disabled>نوع الشريك</option><option>فرد مستقل</option><option>فريق أو شركة</option><option>مستشار متخصص</option></select>
@@ -143,7 +187,7 @@ function PartnerWizard({ arabic }: { arabic: boolean }) {
     <section className={step === 4 ? "space-y-3" : "hidden"}><label className="font-black" htmlFor="shortBio">نبذة قصيرة عنك أو عن خبرتك <span className="font-normal text-muted-foreground">(اختياري)</span></label><textarea data-step="4" id="shortBio" name="shortBio" maxLength={2000} rows={6} className={field} /></section>
     <section className={step === 5 ? "space-y-4" : "hidden"}><h4 className="font-black">طرق الدفع المعتمدة</h4><div onChange={() => setOtherPayment(Boolean(formRef.current?.querySelector('input[name="paymentMethods"][value="أخرى"]:checked')))}><CheckGroup name="paymentMethods" options={payments} step={5} /></div>{otherPayment && <input data-step="5" required name="otherPaymentMethod" maxLength={120} placeholder="اكتب طريقة الدفع الأخرى" className={field} />}</section>
     {state === "error" && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-700">{errorMessage || "يرجى إكمال الحقول المطلوبة في هذه المرحلة والتأكد من صحة البيانات."}</p>}
-    <div className="flex gap-3"><button type="button" disabled={step === 1 || state === "sending"} onClick={() => { setState("idle"); setErrorMessage(""); setStep((v) => Math.max(1, v - 1)); }} className="rounded-xl border px-6 py-3 font-black disabled:opacity-40">السابق</button>{step < 5 ? <button type="button" onClick={next} className="flex-1 rounded-xl bg-ink px-6 py-3 font-black text-white">التالي</button> : <button disabled={state === "sending"} className="flex-1 rounded-xl bg-ink px-6 py-3 font-black text-white">{state === "sending" ? "جارٍ الإرسال..." : "إرسال الطلب للمراجعة"}</button>}</div>
+    <div className="flex gap-3"><button type="button" disabled={step === 1 || state === "sending"} onClick={() => { setState("idle"); setErrorMessage(""); setStep((v) => Math.max(1, v - 1)); }} className="rounded-xl border px-6 py-3 font-black disabled:opacity-40">{arabic ? "السابق" : "Back"}</button>{step < 5 ? <button key="next" type="button" onClick={next} className="flex-1 rounded-xl bg-ink px-6 py-3 font-black text-white">{arabic ? "التالي" : "Next"}</button> : <button key="send" type="button" onClick={submit} disabled={state === "sending"} className="flex-1 rounded-xl bg-ink px-6 py-3 font-black text-white">{state === "sending" ? (arabic ? "جارٍ الإرسال..." : "Submitting...") : (arabic ? "إرسال الطلب للمراجعة" : "Submit for review")}</button>}</div>
   </form>;
 }
 
