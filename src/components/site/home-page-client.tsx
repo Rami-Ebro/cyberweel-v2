@@ -73,7 +73,15 @@ export function HomePageClient({ initialView = "home" }: HomePageClientProps) {
 function HomeInner({ initialView }: { initialView: ViewId }) {
   const { view, navigate } = useViewRouter(initialView);
   const { t, lang } = useI18n();
-  useEffect(() => { document.title = publicPageTitle(view, lang); }, [view, lang]);
+  useEffect(() => {
+    const desired = publicPageTitle(view, lang);
+    const syncTitle = () => { if (document.title !== desired) document.title = desired; };
+    syncTitle();
+    // Next may stream its server metadata after this client has hydrated.
+    const observer = new MutationObserver(syncTitle);
+    observer.observe(document.head, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
+  }, [view, lang]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const Current = VIEWS[view] ?? FinalHomeView;
 

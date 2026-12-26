@@ -33,7 +33,9 @@ test("six public routes get language-specific titles in both languages", () => {
 test("browser titles update on language and route changes; payment validation still precedes POST", () => {
   const home=readFileSync("src/components/site/home-page-client.tsx","utf8");
   const form=readFileSync("src/components/sections/collaboration-application-form.tsx","utf8");
-  assert.match(home,/document.title = publicPageTitle\(view, lang\)/);
+  assert.match(home,/const desired = publicPageTitle\(view, lang\)/);
+  assert.match(home,/observer.observe\(document.head/);
+  assert.match(home,/return \(\) => observer.disconnect\(\)/);
   assert.ok(form.indexOf("setErrorMessage(paymentValidationMessage)") < form.indexOf('fetch("/api/applications"'));
   assert.match(form,/errorMessage === paymentValidationMessage \? \(arabic \?/);
 });
