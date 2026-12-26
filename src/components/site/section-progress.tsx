@@ -51,7 +51,7 @@ export function SectionProgress({
 
   return (
     <div
-      className="fixed right-6 top-1/2 z-40 hidden -translate-y-1/2 lg:block"
+      className="fixed right-3 top-1/2 z-40 hidden w-8 -translate-y-1/2 xl:block"
       aria-label="Section progress"
       role="navigation"
     >
@@ -62,22 +62,12 @@ export function SectionProgress({
               key={s.id}
               type="button"
               onClick={() => handleClick(i)}
-              className="group flex items-center gap-3"
+              className="group focus-ring flex h-6 w-8 items-center justify-end rounded-md"
               aria-label={`Jump to ${s.label}`}
+              title={s.label}
               aria-current={i === active ? "true" : undefined}
             >
-              <span
-                className={cn(
-                  "text-sm font-medium uppercase tracking-[0.2em] transition-colors",
-                  i === active
-                    ? s.dark
-                      ? "text-[#F7F3EB] drop-shadow-sm"
-                      : "text-ink"
-                    : "text-transparent group-hover:text-muted-foreground"
-                )}
-              >
-                {s.label}
-              </span>
+              <span className="sr-only">{s.label}</span>
               <span
                 className={cn(
                   "block h-1.5 rounded-full transition-all duration-300",

@@ -83,6 +83,7 @@ function HomeInner({ initialView }: { initialView: ViewId }) {
     return () => observer.disconnect();
   }, [view, lang]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mobileAssistantHost, setMobileAssistantHost] = useState<HTMLDivElement | null>(null);
   const Current = VIEWS[view] ?? FinalHomeView;
 
   useKeyboardNav(navigate);
@@ -107,13 +108,16 @@ function HomeInner({ initialView }: { initialView: ViewId }) {
         `}</style>
         <SkipToContent label={t.common.skipToContent} />
         <ScrollUtilities />
-        <SiteHeader />
+        <SiteHeader mobileAssistantHostRef={setMobileAssistantHost} />
         <main id="main" tabIndex={-1} className="flex-1">
           <Current />
         </main>
         <SiteFooter />
+        <div className="border-t border-border bg-background px-4 py-3 text-center xl:hidden">
+          <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="focus-ring min-h-11 rounded-md border border-border px-4 py-2 text-sm font-bold text-ink">{t.scrollUtilities.backToTop}</button>
+        </div>
         <WhatsAppButton number={BRAND.whatsapp} />
-        <CyberWeelAiAssistant />
+        <CyberWeelAiAssistant mobileLauncherHost={mobileAssistantHost} />
         <ShortcutsHelp open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </div>
     </NavContext.Provider>

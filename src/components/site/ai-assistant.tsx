@@ -3,6 +3,7 @@
 import { validatePhone, PHONE_ERROR_AR, PHONE_ERROR_EN } from "@/lib/partner-contact";
 import { PhoneInput } from "@/components/ui/phone-input";
 
+import { createPortal } from "react-dom";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftToLine,
@@ -246,7 +247,7 @@ function serviceStatusUi(status: ServiceStatus, arabic: boolean) {
   return { label: arabic ? "جارٍ التحقق من الخدمة…" : "Checking service…", dot: "bg-slate-400 animate-pulse" };
 }
 
-export function CyberWeelAiAssistant() {
+export function CyberWeelAiAssistant({ mobileLauncherHost }: { mobileLauncherHost?: HTMLElement | null }) {
   const { lang } = useI18n();
   const arabicSite = lang === "ar";
   const [open, setOpen] = useState(false);
@@ -610,23 +611,35 @@ export function CyberWeelAiAssistant() {
     "AI_RATE_LIMITED_NO_HANDOFF",
   ].includes(errorCode);
 
+  function toggleAssistant() {
+    if (open) closeAssistant();
+    else {
+      setServiceStatus("checking");
+      setOpen(true);
+      window.setTimeout(() => inputRef.current?.focus(), 80);
+    }
+  }
+
+  const assistantLabel = open
+    ? (arabicSite ? "إغلاق مساعد سايبرويل الذكي" : "Close CyberWeel AI Assistant")
+    : (arabicSite ? "فتح مساعد سايبرويل الذكي" : "Open CyberWeel AI Assistant");
+
   return (
     <>
+      {mobileLauncherHost && createPortal(
+        <button type="button" onClick={toggleAssistant} aria-label={assistantLabel} aria-expanded={open} aria-controls={open ? "cw-ai-assistant" : undefined} className="focus-ring inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-camel/40 bg-ink text-camel xl:hidden">
+          {open ? <X className="h-5 w-5" /> : <MessageCircle className="h-5 w-5" />}
+        </button>,
+        mobileLauncherHost,
+      )}
       <button
         type="button"
-        onClick={() => {
-          if (open) {
-            closeAssistant();
-          } else {
-            setServiceStatus("checking");
-            setOpen(true);
-          }
-          window.setTimeout(() => inputRef.current?.focus(), 80);
-        }}
-        aria-label={arabicSite ? "فتح مساعد سايبرويل الذكي" : "Open CyberWeel AI Assistant"}
+        onClick={toggleAssistant}
+        aria-label={assistantLabel}
+        aria-controls={open ? "cw-ai-assistant" : undefined}
         aria-expanded={open}
         className={cn(
-          "fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] right-4 z-40 grid h-14 w-14 place-items-center rounded-full border border-[#D7BD82] bg-[#111827] text-[#D7BD82] shadow-[0_18px_45px_rgba(17,24,39,0.28)] transition hover:-translate-y-0.5 hover:bg-[#1F2937] sm:right-6",
+          "fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] right-4 z-40 grid h-14 w-14 place-items-center rounded-full border border-[#D7BD82] bg-[#111827] text-[#D7BD82] shadow-[0_18px_45px_rgba(17,24,39,0.28)] transition hover:-translate-y-0.5 hover:bg-[#1F2937] sm:right-6 hidden xl:grid",
           open && "bg-[#B89A5A] text-[#111827]",
         )}
       >
@@ -635,10 +648,11 @@ export function CyberWeelAiAssistant() {
 
       {open && (
         <section
+          id="cw-ai-assistant"
           role="dialog"
           aria-label="CyberWeel AI Assistant"
           dir={activeDirection}
-          className="fixed inset-x-3 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 flex h-[min(32rem,calc(100dvh_-_7.5rem_-_env(safe-area-inset-bottom)))] max-h-[76dvh] flex-col overflow-hidden rounded-[1.6rem] border border-[#D8D2C4] bg-[#FCFAF6] shadow-[0_28px_80px_rgba(17,24,39,0.28)] sm:inset-x-auto sm:right-6 sm:w-[25rem]"
+          className="fixed inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-40 xl:bottom-[calc(6rem+env(safe-area-inset-bottom))] flex h-[min(32rem,calc(100dvh_-_7.5rem_-_env(safe-area-inset-bottom)))] max-h-[76dvh] flex-col overflow-hidden rounded-[1.6rem] border border-[#D8D2C4] bg-[#FCFAF6] shadow-[0_28px_80px_rgba(17,24,39,0.28)] sm:inset-x-auto sm:right-6 sm:w-[25rem]"
         >
           <header className="flex items-center justify-between gap-3 border-b border-[#E7E0D4] bg-[#111827] px-4 py-3.5 text-white">
             <div className="flex min-w-0 items-center gap-3">
@@ -653,9 +667,9 @@ export function CyberWeelAiAssistant() {
                 </p>
               </div>
             </div>
-            <button type="button" onClick={resetConversation} className="rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white" aria-label={arabicSite ? "محادثة جديدة" : "New conversation"}>
+            <div className="flex shrink-0 items-center gap-1"><button type="button" onClick={closeAssistant} className="flex h-11 w-11 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 xl:hidden" aria-label={arabicSite ? "إغلاق المساعد" : "Close assistant"}><X className="h-5 w-5" /></button><button type="button" onClick={resetConversation} className="rounded-lg p-2 text-slate-300 transition hover:bg-white/10 hover:text-white" aria-label={arabicSite ? "محادثة جديدة" : "New conversation"}>
               <RotateCcw className="h-4 w-4" />
-            </button>
+            </button></div>
           </header>
 
           <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-3.5 py-4" aria-live="polite">
