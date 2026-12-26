@@ -5,15 +5,17 @@ import test from "node:test";
 const projectRoute = await readFile(new URL("../src/app/api/admin/projects/route.ts", import.meta.url), "utf8");
 const clientAdminRoute = await readFile(new URL("../src/app/api/admin/clients/[clientId]/route.ts", import.meta.url), "utf8");
 const firstStageInvoice = await readFile(new URL("../src/lib/first-stage-invoice.ts", import.meta.url), "utf8");
+const acceptanceRoute = await readFile(new URL("../src/app/api/client/agreements/route.ts", import.meta.url), "utf8");
 const clientDashboardRoute = await readFile(new URL("../src/app/api/client/dashboard/route.ts", import.meta.url), "utf8");
 
-test("new projects create the first-stage invoice due on the project creation date", () => {
-  assert.match(projectRoute, /await createFirstStageInvoice\(tx, project, firstStage\)/);
+test("new projects defer the first-stage invoice until explicit client acceptance", () => {
+  assert.doesNotMatch(projectRoute, /await createFirstStageInvoice/);
+  assert.match(acceptanceRoute, /await createFirstStageInvoice\(tx,project/);
   assert.match(clientAdminRoute, /return createCanonicalProject\(new NextRequest/);
   assert.match(clientAdminRoute, /body: JSON.stringify\(\{ ...body, clientId \}\)/);
   assert.match(firstStageInvoice, /await tx\.clientInvoice\.create\(\{/);
   assert.match(firstStageInvoice, /status: "DUE"/);
-  assert.match(firstStageInvoice, /dueAt: project\.createdAt/);
+  assert.match(firstStageInvoice, /dueAt: issuedAt/);
   assert.match(firstStageInvoice, /title: "مطالبة دفع للمرحلة الأولى"/);
 });
 

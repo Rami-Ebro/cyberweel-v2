@@ -8,6 +8,7 @@ import { DashboardLanguageButton, useDashboardI18n } from "@/components/dashboar
 import { DateText } from "@/components/ui/date-text";
 import { ClientSubmissionPanel, type ClientSubmissionView } from "@/components/client-submission-panel";
 import { ClientExecutionPlan, type ClientProjectStage } from "@/components/client-execution-plan";
+import { CommercialAgreementPanel, type CommercialAgreementView } from "@/components/commercial-agreement-panel";
 import { dashboardErrorMessage, dashboardLabel } from "@/lib/dashboard-labels";
 
 type Section = "overview" | "projects" | "files" | "invoices" | "messages" | "account";
@@ -17,6 +18,7 @@ type Project = {
   title: string;
   description: string | null;
   agreementDetails: string | null;
+  agreement?: CommercialAgreementView;
   financialPlan: string | null;
   currency: string;
   stages: string | null;
@@ -338,6 +340,7 @@ export function ClientDashboard({
                   <ProjectDetail title="موعد التسليم" value={<DateText value={project.dueAt} fallback="لم تُضف معلومات بعد." />} />
                 </div>
 
+                {!isAdminMirror && project.agreement && <CommercialAgreementPanel key={project.agreement.version} projectId={project.id} agreement={project.agreement} onAccepted={()=>void load()} />}
                 <ClientExecutionPlan stages={project.projectStages || []} />
 
                 {!!project.links?.length && (

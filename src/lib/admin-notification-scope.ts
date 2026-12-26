@@ -18,6 +18,7 @@ const moduleScopes: Record<string, Prisma.AdminNotificationWhereInput[]> = {
     },
   ],
   referrals: [
+    { kind: "PUBLIC_REQUEST_CREATED", href: "/admin/requests" },
     {
       kind: { in: ["REFERRAL_CREATED", "AMBASSADOR_DIRECT_REFERRAL"] },
       href: "/admin/referrals",

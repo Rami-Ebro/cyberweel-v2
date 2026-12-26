@@ -289,13 +289,13 @@ export function ProjectExecutionPlan(props: Props) {
           name: suggestion.name,
           amount: suggestion.amount,
           dueAt: null,
-          sendPaymentRequest: firstStage,
+          sendPaymentRequest: false,
         }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) return setMessage(payload.error || "تعذر إنشاء المرحلة");
       setMessage(firstStage
-        ? `تم إنشاء المرحلة الأولى وإرسال مطالبة الدفع${payload.invoiceNumber ? ` — ${payload.invoiceNumber}` : ""}.`
+        ? `تم إنشاء المرحلة الأولى؛ مطالبة الدفع بعد قبول الاتفاق التجاري.`
         : `تم إنشاء المرحلة ${nextStageNumber} تلقائيًا.`);
       await loadStages();
       window.dispatchEvent(new Event("admin-projects-refresh"));
@@ -448,7 +448,7 @@ export function ProjectExecutionPlan(props: Props) {
 
                 {firstStageInvoiceExists && stage.status === "NOT_STARTED" && !firstStagePaid && (
                   <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
-                    <p className="text-sm font-bold text-amber-900">فاتورة المرحلة الأولى صدرت تلقائيًا عند إنشاء المشروع. بعد تسجيل الدفع يمكنك بدء المرحلة من هنا.</p>
+                    <p className="text-sm font-bold text-amber-900">فاتورة المرحلة الأولى صادرة. بعد تسجيل الدفع يمكنك بدء المرحلة من هنا.</p>
                   </div>
                 )}
 
@@ -463,14 +463,14 @@ export function ProjectExecutionPlan(props: Props) {
 
                 {isFirstStage && !stage.invoice && stage.status === "NOT_STARTED" && (
                   <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3">
-                    <p className="text-sm font-bold text-rose-900">فاتورة المرحلة الأولى غير موجودة. عالج الفاتورة قبل بدء التنفيذ حتى لا تتكرر مطالبة الدفع.</p>
+                    <p className="text-sm font-bold text-rose-900">بانتظار قبول العميل للاتفاق التجاري وإصدار فاتورة المرحلة الأولى. راجع الاتفاق أو السجلات قبل بدء التنفيذ.</p>
                   </div>
                 )}
 
                 {showGenericStart && (
                   <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="text-sm font-bold text-amber-900">عند بدء هذه المرحلة تصدر فاتورتها وتصبح مستحقة، ويمكن التنفيذ قبل الدفع، لكن لا يعتمد التسليم قبل تسجيل الدفع.</p>
+                      <p className="text-sm font-bold text-amber-900">بعد قبول الاتفاق التجاري الحالي، تصدر فاتورة هذه المرحلة عند بدئها؛ لا يعتمد التسليم قبل تسجيل الدفع.</p>
                       <button type="button" onClick={() => void startStage(stage)} disabled={busy === `start-${stage.id}`} className="rounded-xl bg-[#111827] px-4 py-2.5 text-sm font-black text-white disabled:opacity-50">{busy === `start-${stage.id}` ? "جارٍ البدء..." : stage.invoice ? "بدء المرحلة" : "بدء المرحلة وإصدار الفاتورة"}</button>
                     </div>
                   </div>
@@ -489,7 +489,7 @@ export function ProjectExecutionPlan(props: Props) {
           <section className="rounded-xl border border-[#D8D2C4] bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div><p className="text-xs font-black text-[#9A7D43]">المرحلة {nextStageNumber}</p><h4 className="mt-1 text-lg font-black">{suggestion.name}</h4><p className="mt-1 text-sm font-bold text-slate-500">{suggestion.amount} {props.currency}</p></div>
-              <button type="button" onClick={() => void createNextStage()} disabled={busy === "create"} className="inline-flex items-center gap-2 rounded-xl bg-[#111827] px-5 py-3.5 font-black text-white disabled:opacity-50"><Plus className="h-5 w-5" />{busy === "create" ? "جارٍ الإنشاء..." : stages.length ? "+ إنشاء المرحلة التالية" : "إنشاء المرحلة الأولى وإرسال مطالبة الدفع"}</button>
+              <button type="button" onClick={() => void createNextStage()} disabled={busy === "create"} className="inline-flex items-center gap-2 rounded-xl bg-[#111827] px-5 py-3.5 font-black text-white disabled:opacity-50"><Plus className="h-5 w-5" />{busy === "create" ? "جارٍ الإنشاء..." : stages.length ? "+ إنشاء المرحلة التالية" : "إنشاء المرحلة الأولى دون إصدار فاتورة"}</button>
             </div>
           </section>
         )}

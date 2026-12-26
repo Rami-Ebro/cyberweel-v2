@@ -182,6 +182,7 @@ const dashboardErrorLabels: Record<string, string> = {
   PHONE_EXISTS: "يوجد حساب بهذا الرقم بالفعل.",
   PARTNER_ALREADY_EXISTS: "يوجد حساب شريك بهذه البيانات بالفعل.",
   PARTNER_APPLICATION_EXISTS: "يوجد طلب شراكة بهذه البيانات بالفعل.",
+  AMBASSADOR_APPLICATION_EXISTS: "يوجد طلب سفير بهذه البيانات بالفعل.",
   ALREADY_DECIDED: "تم اتخاذ قرار سابق على هذا الطلب.",
   CONFLICTING_STATUSES: "الحالات المحددة متعارضة.",
   CONVERTED_STATUS_LOCKED: "لا يمكن تغيير حالة إحالة تحولت إلى عميل.",

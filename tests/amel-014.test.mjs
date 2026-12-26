@@ -41,7 +41,7 @@ test("profile geography: all 109 location labels map to English without changing
   assert.match(source, /value=\{item\}>\{translateProfileLocation\(item, lang\)\}/);
 });
 test("application error codes and raw Arabic errors render English, unknown details fall back safely", () => {
-  for (const error of ["INVALID_APPLICATION","INVALID_PHONE","IDENTITY_CONFLICT","PARTNER_EXISTS","ADMIN_ACCOUNT","PARTNER_APPLICATION_EXISTS","NAME_TAKEN"]) {
+  for (const error of ["INVALID_APPLICATION","INVALID_PHONE","IDENTITY_CONFLICT","PARTNER_EXISTS","ADMIN_ACCOUNT","PARTNER_APPLICATION_EXISTS","AMBASSADOR_APPLICATION_EXISTS","NAME_TAKEN"]) {
     const message=applicationErrorMessage({error},false);assert.doesNotMatch(message,arabic);assert.notEqual(message,applicationErrorMessage(null,false));
   }
   assert.equal(applicationErrorMessage({error:"NAME_TAKEN",message:"هذا الاسم مستخدم بالفعل، يرجى اختيار اسم آخر."},false),"This name is already in use. Choose another name.");

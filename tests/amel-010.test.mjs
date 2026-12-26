@@ -59,7 +59,7 @@ function applications() {
   let writes = [];
   const db = { user: { findUnique: async () => null, findMany: async () => [] },
     collaborationApplication: { findFirst: async () => null },
-    $transaction: async callback => callback({ collaborationApplication: { create: async ({ data }) => { writes.push(data); return {id:"qa"}; } }, adminNotification: { create: async () => ({}) } }) };
+    $transaction: async callback => callback({ $queryRaw: async () => [], collaborationApplication: { findFirst: async () => null, create: async ({ data }) => { writes.push(data); return {id:"qa"}; } }, adminNotification: { create: async () => ({}) } }) };
   const route = load("src/app/api/applications/route.ts", {
     "@/lib/db": { db }, "@/lib/user-identity": { findNameConflict: async () => null, NAME_TAKEN_MESSAGE: "", normalizeDisplayName: s=>s.trim(), normalizeEmail: s=>s.trim().toLowerCase(), phoneIdentityCandidates: s=>[s] },
     "@/lib/admin-audit": { writeAdminAudit: async()=>{} }, "@/lib/partner-application-identity": { assessPartnerApplicationIdentity },
@@ -108,7 +108,7 @@ test("AI lead rejects mixed letters before creating a lead", async () => {
   assert.equal(r.status,400);assert.equal((await r.json()).error,"INVALID_PHONE");
 });
 test("contact form validates before sending any email", async () => {
-  const route=load("src/app/api/contact/route.ts", {"@/lib/upload-security":{validateUploadedFile:fail}});
+  const route=load("src/app/api/contact/route.ts", {"@/lib/upload-security":{validateUploadedFile:fail},"@/lib/db":{db:new Proxy({}, {get:fail})},"@/lib/referral-identity-lock":{},"@/lib/partner-auth":{},"@/lib/partner-referral":{},"@/lib/referral-tracking":{}});
   const data=new FormData();data.set("fields",JSON.stringify([{name:"phone",label:"Phone",value:"abc"}]));
   const r=await route.POST(new NextRequest("http://localhost/api/contact",{method:"POST",body:data}));
   assert.equal(r.status,400);assert.equal((await r.json()).error,"INVALID_PHONE");

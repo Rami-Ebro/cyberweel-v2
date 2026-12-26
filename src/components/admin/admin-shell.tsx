@@ -12,7 +12,7 @@ import { AdminNotificationCenter } from "@/components/admin/admin-notification-c
 import { DashboardLanguageButton } from "@/components/dashboard-i18n-provider";
 import { useAdminShellAccess } from "@/components/admin/admin-shell-access";
 
-export type AdminNavKey = "overview" | "clients" | "projects" | "invoices" | "referrals" | "rewards" | "partners" | "ambassadors" | "account" | "team" | "smart-links" | "audit-log";
+export type AdminNavKey = "overview" | "clients" | "projects" | "invoices" | "requests" | "referrals" | "rewards" | "partners" | "ambassadors" | "account" | "team" | "smart-links" | "audit-log";
 
 type AdminNavItem = {
   key: AdminNavKey;
@@ -29,6 +29,7 @@ const items: AdminNavItem[] = [
   { key: "clients", label: "العملاء", href: "/admin/clients", icon: UserRound, permission: "clients" },
   { key: "projects", label: "المشاريع", href: "/admin/partners?section=projects", icon: FolderKanban, permission: "projects" },
   { key: "invoices", label: "الفواتير", href: "/admin/invoices", icon: ReceiptText, permission: "invoices" },
+  { key: "requests", label: "طلبات الموقع", href: "/admin/requests", icon: CheckCircle2, permission: "referrals" },
   { key: "referrals", label: "الإحالات", href: "/admin/referrals", icon: CheckCircle2, permission: "referrals" },
   { key: "partners", label: "الشركاء", href: "/admin/partners?section=partners", icon: UsersRound, permission: "partners" },
   { key: "ambassadors", label: "السفراء", href: "/admin/ambassadors", icon: UsersRound, permissionsAny: ["ambassadors", "rewards"] },

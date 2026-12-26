@@ -49,7 +49,14 @@ const seeded=async (suffix:string,status:"EXPECTED"|"EARNED"|"PAID",amount="1000
  const paidAt=new Date(Date.now()-60_000);
  const completed=status!=="EXPECTED";
  const s=await db.projectStage.create({data:{projectId:p.id,name:"QA milestone",amount,currency:"USD",status:completed?"COMPLETED":"IN_PROGRESS",paymentStatus:"PAID",paidAt,approvedAt:completed?paidAt:null,completedAt:completed?paidAt:null}});
- const i=await db.clientInvoice.create({data:{projectId:p.id,stageId:s.id,amount,currency:"USD",number:"QA-INV-"+suffix,type:"STANDARD",status:"PAID",paidAt}});
+ // On the exact disposable QA database only, seed a paid historical invoice
+ // predating AMEL-020, without fabricating acceptance evidence.
+ const i=await db.$transaction(async tx=>{
+  await tx.$executeRawUnsafe('ALTER TABLE "ClientInvoice" DISABLE TRIGGER "CommercialInvoiceAcceptanceGuard"');
+  const historic=await tx.clientInvoice.create({data:{projectId:p.id,stageId:s.id,amount,currency:"USD",number:"QA-INV-"+suffix,type:"STANDARD",status:"PAID",paidAt}});
+  await tx.$executeRawUnsafe('ALTER TABLE "ClientInvoice" ENABLE TRIGGER "CommercialInvoiceAcceptanceGuard"');
+  return historic;
+ });
  await db.adminAuditLog.create({data:{actorId:owner.userId,action:"CLIENT_INVOICE_PAID",category:"SENSITIVE",entityType:"CLIENT_INVOICE",entityId:i.id,after:{status:"PAID",paidAt:paidAt.toISOString(),paymentMethod:"synthetic",paymentReference:"QA-PAY-"+suffix,amount:i.amount.toString(),currency:"USD",stageId:s.id}}});
  const reward=await db.ambassadorReward.create({data:{ambassadorId:a.ambassador!.id,referralId:ref.id,clientId:c.id,projectId:p.id,projectStageId:s.id,rate,baseAmount:amount,amount:i.amount.mul(rate).div(100).toDecimalPlaces(2),currency:"USD",status,earnedAt:completed?paidAt:null,paidAt:status==="PAID"?paidAt:null,adminNotes:status==="PAID"?"PAYMENT_PROOF:"+JSON.stringify({method:"synthetic",reference:"QA-LEGACY-"+suffix,paidAt:paidAt.toISOString(),attachmentUrl:"https://qa017.private.blob.vercel-storage.com/legacy-proof/synthetic.pdf",attachmentName:"synthetic.pdf",attachmentType:"application/pdf"}):null}});
  return {c,a,p,s,i,reward};
