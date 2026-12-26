@@ -7,6 +7,7 @@ import { BadgeCheck, ChevronDown, Clock3, MessageSquareText, SlidersHorizontal, 
 import { AdminShell } from "@/components/admin/admin-shell";
 import { DateText } from "@/components/ui/date-text";
 import { DateInput } from "@/components/ui/date-input";
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 import { dashboardErrorMessage } from "@/lib/dashboard-labels";
 
 type ReferralStatus = "NEW" | "CONTACTED" | "INTERESTED" | "AWAITING_RESPONSE" | "NOT_INTERESTED" | "CONVERTED";
@@ -94,6 +95,7 @@ const statusColors: Record<ReferralStatus, string> = {
 };
 
 export default function ReferralAdmin() {
+  const { tr } = useDashboardI18n();
   const [items, setItems] = useState<Referral[]>([]);
   const [ambassadors, setAmbassadors] = useState<AmbassadorOption[]>([]);
   const [message, setMessage] = useState("");
@@ -107,7 +109,7 @@ export default function ReferralAdmin() {
   }, []);
   function canChangeFilters() {
     if (savingIds.current.size) return false;
-    return !dirtyIds.current.size || window.confirm("توجد تعديلات غير محفوظة قد تفقد عند تغيير الفلاتر. هل تريد المتابعة؟");
+    return !dirtyIds.current.size || window.confirm(tr("توجد تعديلات غير محفوظة قد تفقد عند تغيير الفلاتر. هل تريد المتابعة؟"));
   }
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
