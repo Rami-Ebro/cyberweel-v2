@@ -22,7 +22,7 @@ if(mode==='seed'){
   await t.clientInvoice.create({data:{id:prefix+'-invoice',number:prefix+'-invoice',projectId:prefix+'-project',stageId:prefix+'-stage',amount:100,currency:'USD',status:'DUE'}});
   await t.partnerReferral.create({data:{id:prefix+'-referral',name:'Synthetic referral',email:email('referral'),ambassadorId:prefix+'-ambassador',status:'NEW',source:'AMBASSADOR',adminNotes:'synthetic only'}});
   for(const [name,kind,href] of [['ref','REFERRAL_CREATED','/admin/referrals'],['partner','PARTNER_APPLICATION','/admin/partners?section=partners'],['unknown','QA_UNMAPPED_019','/admin/referrals']])await t.adminNotification.create({data:{id:prefix+'-note-'+name,title:'Synthetic '+name,body:'QA only',kind,href}});
- });
+ },{timeout:60000,maxWait:15000});
  console.log('[AMEL-019 QA] Eight synthetic users, one project/stage/invoice, one referral and three notifications seeded.');
 }else if(mode==='cleanup'){
  await db.$transaction(async t=>{
@@ -36,7 +36,7 @@ if(mode==='seed'){
   await t.partnerReferral.deleteMany({where:{id:prefix+'-referral'}});
   await t.user.deleteMany({where:{id:{in:ids},email:{startsWith:prefix+'-'}}});
   for(const model of ['user','clientProject','clientInvoice','ambassadorReward','adminNotification','partnerReferral','authSession','adminNotificationRead','passwordResetToken'])assert(await t[model].count()===0,'Residual '+model);
- });
+ },{timeout:60000,maxWait:15000});
  console.log('[AMEL-019 QA] Synthetic users, project, invoices, referral, sessions, receipts and scoped audit rows cleaned; business rows zero. Existing audit rows:',await db.adminAuditLog.count());
 }else throw Error('Invalid mode');
 }finally{await db.$disconnect()}
