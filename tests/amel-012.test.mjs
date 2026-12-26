@@ -17,6 +17,7 @@ test("dynamic counts remain accurate in English", () => {
   assert.equal(translateDashboardText("من 5 إحالة ناجحة","en"),"From 5 successful referrals");
   assert.equal(translateDashboardText("يبدأ عند الوصول إلى 5 إحالات ناجحة ماليًا خلال الشهر.","en"),"Starts at 5 financially successful referrals during the month.");
   assert.equal(translateDashboardText("2 إحالة ظاهرة","en"),"2 visible referrals");
+  assert.equal(translateDashboardText("بقيت 1 إحالات ناجحة ماليًا للوصول إلى نسبة 10% هذا الشهر.","en"),"1 financially successful referral remaining to reach 10% this month.");
 });
 test("referral filters and validation messages are translated", () => {
   for (const original of ["الفلاتر","مصدر الإحالة","إعادة الضبط","جارٍ تحميل الإحالات...","تعذر إظهار الإحالات","تاريخ البداية يجب ألا يكون بعد تاريخ النهاية.","نطاق التاريخ غير صالح؛ تحقق من تاريخ البداية والنهاية.","توجد تعديلات غير محفوظة قد تفقد عند تغيير الفلاتر. هل تريد المتابعة؟"]) assert.doesNotMatch(translateDashboardText(original,"en"), /[\u0600-\u06ff]/);

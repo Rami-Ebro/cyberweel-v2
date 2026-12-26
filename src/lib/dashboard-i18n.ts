@@ -1484,6 +1484,8 @@ const ambassadorUiEnglish: Record<string, string> = {
 };
 
 const amel012English: Record<string, string> = {
+  "تنبيهات السفير": "Ambassador notifications",
+  "تحديث لوحة الإدارة": "Refresh admin dashboard",
   "قيد التفاوض": "In negotiation",
   "تم الاتفاق — بانتظار أول دفعة": "Agreement reached — awaiting first payment",
   "إحالة ناجحة": "Successful referral",
@@ -1560,7 +1562,7 @@ const amel012English: Record<string, string> = {
   "إرسال دعوة الدخول عند التحويل (اختياري)": "Send a sign-in invitation on conversion (optional)",
   "تم التحويل ✓": "Converted ✓",
   "احفظ تغييرات الإحالة أولًا قبل التحويل.": "Save referral changes before conversion.",
-  "لإتاحة التحويل احفظ حالة «مهتم» وقرار «مقبولة» وتأكد من وجود البريد الإلكتروني.": "To enable conversion, save the Interested status and Accepted decision, and make sure an email address is present.",
+  "لإتاحة التحويل احفظ حالة «مهتم» وقرار «مقبولة» وتأكد من وجود البريد الإلكتروني.": "To enable conversion, save the Interested status and Approved decision, and make sure an email address is present.",
   "حفظ التعديلات الإدارية": "Save administrative changes",
   "حالة التواصل المحددة غير صالحة.": "The selected contact status is invalid.",
   "نطاق التاريخ غير صالح؛ تحقق من تاريخ البداية والنهاية.": "Invalid date range; check the start and end dates."
@@ -1597,7 +1599,7 @@ const dashboardPatterns: Array<[RegExp, (...matches: string[]) => string]> = [
   [/^تم تسجيل الفاتورة\s+(.+)\s+كمدفوعة وإشعار العميل\.$/, (number) => `Invoice ${number} was marked as paid and the client was notified.`],
   [/^تم حفظ تقدم مشروع «(.+)» عند\s+(.+)٪\.$/, (title, progress) => `Progress for “${title}” was saved at ${progress}%.`],
   [/^تم حفظ إحالة «(.+)» بنجاح\.$/, (name) => `Referral “${name}” was saved successfully.`],
-  [/^بقيت\s+(\d+)\s+إحالات ناجحة للوصول إلى نسبة\s+(.+)% هذا الشهر\.$/, (count, rate) => `${count} successful referral${count === "1" ? "" : "s"} remaining to reach ${rate}% this month.`],
+  [/^بقيت\s+(\d+)\s+إحالات ناجحة(?: ماليًا)? للوصول إلى نسبة\s+(.+)% هذا الشهر\.$/, (count, rate) => `${count} financially successful referral${count === "1" ? "" : "s"} remaining to reach ${rate}% this month.`],
   [/^تم إرسال دعوة الدخول إلى\s+(.+)$/, (email) => `An account invitation was sent to ${email}.`],
   [/^(.+)\s+سنة$/, (value) => `${value} year${value === "1" ? "" : "s"}`],
   [/^(.+)\s+سنوات$/, (value) => `${value} years`],
