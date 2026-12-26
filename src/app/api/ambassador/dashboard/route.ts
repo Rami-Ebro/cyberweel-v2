@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { rewardFinancialBalance, rewardFinancialPayload } from "@/lib/refund-policy";
 import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { lockReferralIdentity, findDuplicateReferral } from "@/lib/referral-identity-lock";
 import { db } from "@/lib/db";
@@ -144,6 +145,8 @@ export async function GET(request: NextRequest) {
         referral: { select: { name: true, email: true } },
         project: { select: { title: true, client: { select: { name: true, email: true } } } },
         projectStage: { select: { name: true } },
+        reversals: { select: { amount: true } },
+        recoveries: { select: { amount: true, status: true } },
       },
     }),
     db.ambassadorRewardLevel.findMany({ where: { isActive: true }, orderBy: { minSuccessfulReferrals: "asc" } }),
@@ -206,16 +209,21 @@ export async function GET(request: NextRequest) {
 
   // Reward records, not the original planned contract, are the ledger.
   // Sum each stored status with Decimal precision to exclude cancellations.
-  const rewardSummaries = new Map<string, { currency: string; total: Prisma.Decimal; expected: Prisma.Decimal; earned: Prisma.Decimal; paid: Prisma.Decimal }>();
+  const rewardSummaries = new Map<string, { currency: string; total: Prisma.Decimal; expected: Prisma.Decimal; earned: Prisma.Decimal; paid: Prisma.Decimal; recoveryDue: Prisma.Decimal; recovered: Prisma.Decimal; settled: Prisma.Decimal; creditDue: Prisma.Decimal }>();
   const rewards = rawRewards.map((reward) => {
     const currency = reward.currency.toUpperCase();
     const summary = rewardSummaries.get(currency) || {
       currency, total: new Prisma.Decimal(0), expected: new Prisma.Decimal(0),
-      earned: new Prisma.Decimal(0), paid: new Prisma.Decimal(0),
+      earned: new Prisma.Decimal(0), paid: new Prisma.Decimal(0), recoveryDue: new Prisma.Decimal(0), recovered: new Prisma.Decimal(0), settled: new Prisma.Decimal(0), creditDue: new Prisma.Decimal(0),
     };
-    if (reward.status === "EXPECTED") summary.expected = summary.expected.add(reward.amount);
-    if (reward.status === "EARNED") summary.earned = summary.earned.add(reward.amount);
-    if (reward.status === "PAID") summary.paid = summary.paid.add(reward.amount);
+    const balance = rewardFinancialBalance(reward);
+    if (reward.status === "EXPECTED") summary.expected = summary.expected.add(balance.net);
+    if (reward.status === "EARNED") summary.earned = summary.earned.add(balance.net);
+    if (reward.status === "PAID") summary.paid = summary.paid.add(balance.retained);
+    summary.recoveryDue = summary.recoveryDue.add(balance.recoveryDue);
+    summary.recovered = summary.recovered.add(balance.recovered);
+    summary.settled = summary.settled.add(balance.settled);
+    summary.creditDue = summary.creditDue.add(balance.creditDue);
     summary.total = summary.expected.add(summary.earned).add(summary.paid);
     rewardSummaries.set(currency, summary);
     const { adminNotes, ...publicReward } = reward;
@@ -224,6 +232,7 @@ export async function GET(request: NextRequest) {
       rate: reward.rate.toString(),
       baseAmount: reward.baseAmount.toString(),
       amount: reward.amount.toString(),
+      financial: rewardFinancialPayload(reward),
       paymentProof: paymentProofFromNotes(adminNotes),
     };
   });
@@ -270,6 +279,7 @@ export async function GET(request: NextRequest) {
         expected: item.expected.toFixed(2),
         earned: item.earned.toFixed(2),
         paid: item.paid.toFixed(2),
+        recoveryDue: item.recoveryDue.toFixed(2), recovered: item.recovered.toFixed(2), settled: item.settled.toFixed(2), creditDue: item.creditDue.toFixed(2),
       })),
       rewardLevels: rewardLevels.map((level) => ({
         id: level.id,

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server.js";
 
 const src = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -13,6 +14,8 @@ function fixture(access = { isOwner: true, permissions: [] }) {
   const mod = { exports: {} };
   const mocks = {
     "next/server": { NextRequest, NextResponse },
+    "@prisma/client": { Prisma },
+    "@/lib/stage-invoice-link": { lockProject: async () => assert.fail("GET never locks project") },
     "@/lib/db": { db: { partnerReferral: { findMany: async args => { reads.push(args); return []; } }, ambassador: { findMany: async () => [] } } },
     "@/lib/admin-permissions": { currentAdminAccess: async () => access },
     "@/lib/request-security": { hasTrustedOrigin: () => false, invalidOriginResponse: () => NextResponse.json({}, { status: 403 }) },

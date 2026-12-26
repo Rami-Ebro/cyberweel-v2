@@ -47,6 +47,7 @@ function dependencies(db, audit = [], access = { userId: "admin-1", isOwner: tru
     "@/lib/legacy-partner-payment-policy": { legacyPartnerPaymentError },
     "@/lib/first-stage-invoice": load("src/lib/first-stage-invoice.ts"),
     "@/lib/stage-invoice-link": load("src/lib/stage-invoice-link.ts"),
+    "@/lib/refund-policy": load("src/lib/refund-policy.ts"),
     "@/lib/request-security": { hasTrustedOrigin: (r) => r.headers.get("origin") === r.nextUrl.origin, invalidOriginResponse: () => NextResponse.json({}, { status: 403 }) },
   };
 }
@@ -139,8 +140,8 @@ for (const owner of [{ partnerId: "partner-1", source: "MANUAL" }, { partnerId: 
 
 test("partner referral can still become DUE without claiming payment", async () => {
   let saved;
-  const referral = { id: "ref-1", partnerId: "partner-1", source: "PARTNER", convertedClientId: null, commissionStatus: "VERIFYING", clientProject: { id: "project-1", currency: "USD", invoices: [{ amount: 500, type: "STANDARD" }] } };
-  const db = { partnerReferral: { findUnique: async () => referral, update: async ({ data }) => { saved = data; return { ...referral, ...data }; } } };
+  const referral = { id: "ref-1", partnerId: "partner-1", source: "PARTNER", convertedClientId: null, commissionStatus: "VERIFYING", clientProject: { id: "project-1", currency: "USD", invoices: [{ amount: new Prisma.Decimal(500), type: "STANDARD", refunds: [] }] } };
+  const db = { $queryRaw: async()=>[], invoiceRefund:{count:async()=>0}, $transaction:async callback=>callback(db), partnerReferral: { findUnique: async () => referral, update: async ({ data }) => { saved = data; return { ...referral, ...data }; } } };
   const route = load("src/app/api/admin/referrals/route.ts", dependencies(db));
   const response = await route.PATCH(request({ id: "ref-1", status: "INTERESTED", adminDecision: "ACCEPTED", commissionStatus: "DUE", commissionType: "FIXED", commissionAmount: "50" }));
   assert.equal(response.status, 200);
@@ -389,14 +390,14 @@ test("admin project listing still serializes legacy partner financial records", 
 test("Rewards GET and reward derivation remain independent of partner payment state", async () => {
   const stage = { id: "stage-1", rewards: [], amount: new Prisma.Decimal(500), currency: "USD", status: "COMPLETED", paymentStatus: "PAID", approvedAt: new Date(), project: { id: "project-1", clientId: "client-1", ambassadorRewardRate: new Prisma.Decimal(10), referral: { id: "ref-1", ambassadorId: "amb-1" } } };
   let saved;
-  const tx = { projectStage: { findUnique: async () => stage, findMany: async () => [stage] },
+  const tx = { invoiceRefund: { count: async()=>0 }, projectStage: { findUnique: async () => stage, findMany: async () => [stage] },
     clientInvoice: { findMany: async () => [{ id: "invoice-1", stageId: stage.id, amount: stage.amount, currency: stage.currency, status: "PAID", paidAt: new Date() }] }, ambassadorReward: { findUnique: async () => null, create: async ({ data }) => { saved = data; return data; } } };
   const helpers = load("src/lib/ambassador-rewards.ts", { "./stage-invoice-link": load("src/lib/stage-invoice-link.ts") });
   await helpers.syncStageReward(tx, stage.id);
   assert.equal(saved.status, "EARNED");
   assert.equal(saved.amount.toString(), "50");
   assert.equal(saved.paidAt, undefined);
-  const db = { ambassadorReward: { findMany: async () => [{ ...saved, id: "reward-1" }] }, ambassadorRewardLevel: { findMany: async () => [] }, clientProject: { findMany: async () => [] } };
+  const db = { ambassadorReward: { findMany: async () => [{ ...saved, id: "reward-1", settlementAmount:null, reversals:[], recoveries:[] }] }, ambassadorRewardLevel: { findMany: async () => [] }, clientProject: { findMany: async () => [] } };
   const deps = { ...dependencies(db), "@/lib/ambassador-rewards": helpers, "@/lib/payment-proof-blob": {} };
   const route = load("src/app/api/admin/rewards/route.ts", deps);
   const response = await route.GET(new NextRequest("http://localhost/api/admin/rewards"));

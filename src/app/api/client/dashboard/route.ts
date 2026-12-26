@@ -1,3 +1,4 @@
+import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { mapStageInvoices } from "@/lib/stage-invoice-link";
 import { db } from "@/lib/db";
 import { PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
@@ -70,7 +71,7 @@ export async function GET(request: NextRequest) {
             orderBy: { createdAt: "desc" },
             include: { files: { orderBy: { createdAt: "asc" } } },
           },
-          invoices: { orderBy: { createdAt: "desc" } },
+          invoices: { orderBy: { createdAt: "desc" }, include: { refunds: { where: { status: { in: ["APPROVED","EXECUTED"] } }, select: { id: true, amount: true, currency: true, status: true, executedAt: true, corrections: { where: {status:{in:["APPROVED","EXECUTED"]}}, select: {id:true,amount:true,currency:true,status:true,executedAt:true} } } } } },
           messages: { orderBy: { createdAt: "desc" }, take: 10 },
           projectStages: { orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }] },
         },
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest) {
   const executionProgress = await stageExecutionProgressByStageIds(stageIds);
 
   const invoices = client.clientProjects.flatMap((project) =>
-    project.invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount), projectTitle: project.title })),
+    project.invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount), financial: invoiceFinancialPayload(invoice), projectTitle: project.title })),
   );
   const files = client.clientProjects.flatMap((project) =>
     project.files.filter((file) => file.source !== "CLIENT").map((file) => ({
@@ -177,7 +178,7 @@ export async function GET(request: NextRequest) {
             url: file.storageProvider === "VERCEL_BLOB" ? `/api/client/files/${file.id}` : file.url,
           })),
         })),
-        invoices: project.invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount) })),
+        invoices: project.invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount), financial: invoiceFinancialPayload(invoice) })),
       };
     }),
     files,

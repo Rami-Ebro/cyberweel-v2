@@ -29,7 +29,7 @@ type Project = {
   projectStages?: ClientProjectStage[];
 };
 type FileItem = { id: string; name: string; url: string; kind: string | null; size: number | null; source?: string; storageProvider?: string | null; createdAt: string; projectTitle: string };
-type Invoice = { id: string; number: string; type: "STANDARD" | "RETURN"; amount: number; currency: string; status: string; dueAt: string | null; paidAt: string | null; createdAt: string; projectTitle: string };
+type Invoice = { refunds?:Array<{id:string;amount:string;currency:string;status:string;executedAt:string|null;corrections?:Array<{id:string;amount:string;currency:string;status:string;executedAt:string|null}>}>;financial?:{collectedAmount:string;refundedAmount:string;netCollectedAmount:string}; id: string; number: string; type: "STANDARD" | "RETURN"; amount: number; currency: string; status: string; dueAt: string | null; paidAt: string | null; createdAt: string; projectTitle: string };
 type Message = { id: string; subject: string | null; body: string; fromAdmin: boolean; readAt: string | null; createdAt: string };
 type Notification = { id: string; title: string; body: string | null; section: Section; readAt: string | null; createdAt: string };
 type Stats = { projects: number; activeProjects: number; files: number; dueInvoices: number; unreadMessages: number; unreadNotifications: number };
@@ -378,7 +378,7 @@ export function ClientDashboard({
                   <td dir="ltr" className="p-3 text-right font-black"><span className="whitespace-nowrap">{invoice.number}</span>{invoice.type === "RETURN" && <span className="mr-2 inline-block rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-black text-rose-700">مرتجع</span>}</td>
                   <td className="p-3 whitespace-nowrap"><DateText value={invoice.createdAt} /></td>
                   <td className="p-3 truncate" title={invoice.projectTitle}>{invoice.projectTitle}</td>
-                  <td className="p-3 whitespace-nowrap font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}</td>
+                  <td className="p-3 whitespace-nowrap font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}{invoice.financial&&Number(invoice.financial.refundedAmount)>0&&<span className="block text-xs">{lang==="en"?"Refunded / net":"مرتجع / صافي"}: {invoice.financial.refundedAmount} / {invoice.financial.netCollectedAmount}</span>}</td>
                   <td className="p-3"><span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-black ${invoice.status === "PAID" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>{invoiceLabel[invoice.status] || dashboardLabel(invoice.status, "حالة غير معروفة")}</span></td>
                   <td className="p-3 whitespace-nowrap"><DateText value={invoice.dueAt} /></td>
                   <td className="p-3 whitespace-nowrap"><DateText value={invoice.paidAt} /></td>
@@ -386,6 +386,8 @@ export function ClientDashboard({
               </table>
               {!invoices.length && <div className="p-8 text-center text-slate-500">لا توجد فواتير بعد.</div>}
             </div>
+            <div className="mt-4 grid gap-3">{invoices.flatMap(invoice=>(invoice.refunds??[]).filter(r=>r.status==="APPROVED"||r.status==="EXECUTED").map(r=><article key={r.id} className="rounded-xl border p-4"><strong>{lang==="en"?"Linked refund":"مرتجع مرتبط"} — {invoice.number}</strong><p>{r.amount} {r.currency} · {r.status==="EXECUTED"?(lang==="en"?"Executed":"منفذ"):(lang==="en"?"Approved, not executed":"معتمد، لم يُنفذ")}</p>{r.executedAt&&<DateText value={r.executedAt}/>}
+{(r.corrections??[]).filter(c=>c.status==="APPROVED"||c.status==="EXECUTED").map(c=><p key={c.id} className="text-sm">{lang==="en"?"Correction":"تصحيح"}: {c.amount} {c.currency} · {c.status==="EXECUTED"?(lang==="en"?"Executed":"منفذ"):(lang==="en"?"Not executed":"لم يُنفذ")}</p>)}</article>))}</div>
           </section>}
 
           {!loading && section === "messages" && <section className="mt-7">

@@ -1,3 +1,4 @@
+import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { db } from "@/lib/db";
 import { lockProject } from "@/lib/stage-invoice-link";
 import { createFirstStageInvoice, projectCreationStages } from "@/lib/first-stage-invoice";
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
               orderBy: { createdAt: "desc" },
               include: { files: { orderBy: { createdAt: "asc" } } },
             },
-            invoices: { orderBy: { createdAt: "desc" } },
+            invoices: { orderBy: { createdAt: "desc" }, include: { refunds: { select: { id: true, amount: true, currency: true, status: true, executedAt: true, corrections: { select: {id:true,amount:true,currency:true,status:true,executedAt:true} } } } } },
           },
         },
         clientMessages: { orderBy: { createdAt: "desc" }, take: 100 },
@@ -102,7 +103,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       ...client,
       clientProjects: client.clientProjects.map((project) => ({
         ...project,
-        invoices: project.invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount) })),
+        invoices: project.invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount), financial: invoiceFinancialPayload(invoice) })),
       })),
     },
     nextInvoiceNumber: `CW-${year}-${String((invoiceSequence?.lastNumber || 0) + 1).padStart(4, "0")}`,
@@ -251,7 +252,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
     if (action === "invoice") {
       const projectId = typeof body?.projectId === "string" ? body.projectId : "";
       const amount = Number(body?.amount);
-      const invoiceType = body?.type === "RETURN" ? "RETURN" : "STANDARD";
+      if (body?.type === "RETURN") return NextResponse.json({ error: "استخدم مسار المرتجعات المرتبطة والمعتمدة." }, { status: 409 });
+      const invoiceType = "STANDARD" as const;
       const requestedStatus = typeof body?.status === "string" ? body.status : "DUE";
       const allowedCreationStatuses = new Set(["DRAFT", "DUE", "OVERDUE"]);
       if (!allowedCreationStatuses.has(requestedStatus)) {
@@ -284,7 +286,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
         });
       });
       if (!invoice) return NextResponse.json({ error: "فاتورة المشروع المرحلية تُصدر من «خطة التنفيذ» عند بدء المرحلة، حتى تبقى الفاتورة مرتبطة بالمرحلة الصحيحة." }, { status: 409 });
-      await notify(clientId, invoice.type === "RETURN" ? "صدر مرتجع جديد" : "صدرت فاتورة جديدة", `${invoice.number} — ${amount} ${invoice.currency}`, "invoices");
+      await notify(clientId, "صدرت فاتورة جديدة", `${invoice.number} — ${amount} ${invoice.currency}`, "invoices");
       return NextResponse.json({ invoice: { ...invoice, amount: Number(invoice.amount) } }, { status: 201 });
     }
 

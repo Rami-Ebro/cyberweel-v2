@@ -1,3 +1,4 @@
+import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { NextRequest, NextResponse } from "next/server";
 import type { ClientInvoiceStatus } from "@prisma/client";
 import { currentAdminAccess } from "@/lib/admin-permissions";
@@ -65,6 +66,7 @@ export async function GET(request: NextRequest) {
       orderBy: { createdAt: "desc" },
       take: 500,
       include: {
+        refunds: { select: { id: true, amount: true, currency: true, status: true, executedAt: true, corrections: { select: {id:true,amount:true,currency:true,status:true,executedAt:true} } } },
         project: {
           select: {
             id: true,
@@ -79,7 +81,7 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     clients,
-    invoices: invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount) })),
+    invoices: invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount), financial: invoiceFinancialPayload(invoice) })),
     nextInvoiceNumber: `CW-${year}-${String((sequence?.lastNumber || 0) + 1).padStart(4, "0")}`,
   });
 }
@@ -98,7 +100,8 @@ export async function POST(request: NextRequest) {
     if (action === "invoice") {
       const projectId = typeof body?.projectId === "string" ? body.projectId : "";
       const amount = Number(body?.amount);
-      const type = body?.type === "RETURN" ? "RETURN" : "STANDARD";
+      if (body?.type === "RETURN") return NextResponse.json({ error: "استخدم مسار المرتجعات المرتبطة والمعتمدة." }, { status: 409 });
+      const type = "STANDARD" as const;
       const requestedStatus = typeof body?.status === "string" ? body.status : "DUE";
       const status = invoiceStatuses.has(requestedStatus as ClientInvoiceStatus)
         ? (requestedStatus as ClientInvoiceStatus)
@@ -156,7 +159,7 @@ export async function POST(request: NextRequest) {
       await db.clientNotification.create({
         data: {
           clientId: project.clientId,
-          title: type === "RETURN" ? "صدر مرتجع جديد" : "صدرت فاتورة جديدة",
+          title: "صدرت فاتورة جديدة",
           body: `${invoice.number} — ${amount} ${invoice.currency}`,
           section: "invoices",
         },
@@ -198,6 +201,7 @@ export async function POST(request: NextRequest) {
       if (!invoice) {
         return NextResponse.json({ error: "الفاتورة غير موجودة" }, { status: 404 });
       }
+      if (invoice.type === "RETURN") return NextResponse.json({ error: "المرتجعات التاريخية تحتاج مراجعة مستقلة؛ لا يمكن تسجيلها عبر الدفع القديم." }, { status: 409 });
       if (invoice.status === "PAID") {
         return NextResponse.json({ error: "الفاتورة مدفوعة مسبقًا ولا يمكن تسجيل دفعة ثانية" }, { status: 409 });
       }

@@ -99,6 +99,7 @@ function referralRoute({ existingReferral = null, existingUser = null } = {}) {
     }),
   };
   const route = loadModule('../src/app/api/ambassador/dashboard/route.ts', {
+    '@/lib/refund-policy': loadModule('../src/lib/refund-policy.ts', {}),
     '@/lib/db': { db }, '@/lib/user-identity': identity, '@/lib/partner-contact': phoneValidation,
     '@/lib/admin-permissions': {}, '@/lib/ambassador-rewards': {},
     '@/lib/referral-identity-lock': loadModule('../src/lib/referral-identity-lock.ts', { '@/lib/partner-auth': identity }),
