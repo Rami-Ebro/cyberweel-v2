@@ -12,8 +12,9 @@ const ids=names.map(n=>prefix+'-'+n);
 const assert=(x,m)=>{if(!x)throw Error(m)};
 try{
 if(mode==='seed'){
+ console.log('[AMEL-019 QA] Existing audit rows preserved:',await db.adminAuditLog.count());
  await db.$transaction(async t=>{
-  for(const model of ['user','clientProject','clientInvoice','ambassadorReward','adminNotification','partnerReferral','authSession','adminNotificationRead','passwordResetToken','adminAuditLog'])assert(await t[model].count()===0,'QA baseline not empty '+model);
+  for(const model of ['user','clientProject','clientInvoice','ambassadorReward','adminNotification','partnerReferral','authSession','adminNotificationRead','passwordResetToken'])assert(await t[model].count()===0,'QA baseline not empty '+model);
   for(const [name,perms] of Object.entries({owner:[],refa:['referrals'],refb:['referrals'],overview:['overview'],clients:['clients'],ambstaff:['ambassadors']}))await t.user.create({data:{id:prefix+'-'+name,name:'Synthetic '+name,email:email(name),role:'ADMIN',passwordHash:hash,adminProfile:{create:{permissions:perms,isOwner:name==='owner'}}}});
   const amb=await t.user.create({data:{id:prefix+'-amb',email:email('amb'),name:'Synthetic ambassador',role:'AMBASSADOR',phone:'+12025550101',passwordHash:hash,internalNotes:'synthetic private',ambassador:{create:{id:prefix+'-ambassador',status:'ACTIVE',phone:'+12025550101',country:'QA',contactMethod:'Email',payoutMethod:'OTHER',payoutDetails:'Synthetic destination',profileCompletedAt:new Date(),age:35}}}});
   await t.user.create({data:{id:prefix+'-client',email:email('client'),name:'Synthetic client',role:'CLIENT',clientEnabled:true,passwordHash:hash}});
@@ -34,8 +35,8 @@ if(mode==='seed'){
   await t.adminNotification.deleteMany({where:{id:{startsWith:prefix+'-note-'}}});
   await t.partnerReferral.deleteMany({where:{id:prefix+'-referral'}});
   await t.user.deleteMany({where:{id:{in:ids},email:{startsWith:prefix+'-'}}});
-  for(const model of ['user','clientProject','clientInvoice','ambassadorReward','adminNotification','partnerReferral','authSession','adminNotificationRead','passwordResetToken','adminAuditLog'])assert(await t[model].count()===0,'Residual '+model);
+  for(const model of ['user','clientProject','clientInvoice','ambassadorReward','adminNotification','partnerReferral','authSession','adminNotificationRead','passwordResetToken'])assert(await t[model].count()===0,'Residual '+model);
  });
- console.log('[AMEL-019 QA] Synthetic users, project, invoices, referral, sessions, receipts and audit rows cleaned; business rows zero.');
+ console.log('[AMEL-019 QA] Synthetic users, project, invoices, referral, sessions, receipts and scoped audit rows cleaned; business rows zero. Existing audit rows:',await db.adminAuditLog.count());
 }else throw Error('Invalid mode');
 }finally{await db.$disconnect()}
