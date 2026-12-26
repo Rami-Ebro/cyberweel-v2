@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmDashboardAction } from "@/lib/dashboard-confirmation";
+
 import { FormEvent, useMemo, useState } from "react";
 import { CheckCircle2, ChevronDown, ExternalLink, FileUp, Pencil, RotateCcw, Trash2, UserRoundCheck } from "lucide-react";
 import { DateInput } from "@/components/ui/date-input";
@@ -181,7 +183,7 @@ export function StagePartnerAssignmentManager({ projectId }: { projectId: string
   async function reviewDelivery(stage: Stage, assignment: Assignment, submission: Submission, decision: "approve_delivery" | "request_changes") {
     const reviewNote = (reviewNotes[submission.id] || "").trim();
     if (decision === "request_changes" && !reviewNote) return setMessage("اكتب للشريك ما المطلوب تعديله قبل إرسال طلب التعديل.");
-    if (decision === "approve_delivery" && !window.confirm(`اعتماد النسخة ${submission.version} من تسليم ${assignment.partnerName || assignment.partnerEmail} للمرحلة «${stage.name}» وتحويل مستحقه إلى «مستحق للدفع»؟`)) return;
+    if (decision === "approve_delivery" && !confirmDashboardAction(`اعتماد النسخة ${submission.version} من تسليم ${assignment.partnerName || assignment.partnerEmail} للمرحلة «${stage.name}» وتحويل مستحقه إلى «مستحق للدفع»؟`)) return;
     setBusy(submission.id);
     setMessage("");
     try {
@@ -248,7 +250,7 @@ export function StagePartnerAssignmentManager({ projectId }: { projectId: string
   }
 
   async function remove(stage: Stage, assignment: Assignment) {
-    if (!window.confirm(`إلغاء إسناد ${assignment.partnerName || assignment.partnerEmail} من مرحلة «${stage.name}»؟`)) return;
+    if (!confirmDashboardAction(`إلغاء إسناد ${assignment.partnerName || assignment.partnerEmail} من مرحلة «${stage.name}»؟`)) return;
     setBusy(assignment.id);
     setMessage("");
     try {

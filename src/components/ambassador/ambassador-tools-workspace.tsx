@@ -31,9 +31,9 @@ function daysSince(value: string) {
   return Math.max(0, Math.floor((Date.now() - time) / 86_400_000));
 }
 
-function money(amount: number, currency: string) {
+function moneyForLang(amount: number, currency: string, lang: "ar" | "en") {
   try {
-    return new Intl.NumberFormat("ar", { style: "currency", currency, maximumFractionDigits: 2 }).format(amount);
+    return new Intl.NumberFormat(lang === "en" ? "en-US" : "ar", { style: "currency", currency, maximumFractionDigits: 2 }).format(amount);
   } catch {
     return `${amount.toFixed(2)} ${currency}`;
   }
@@ -49,7 +49,8 @@ type WorkspaceProps = {
 };
 
 export function AmbassadorToolsWorkspace({ data, onOpenTool, onNavigate, onPrepareFollowUp }: WorkspaceProps) {
-  const { tr } = useDashboardI18n();
+  const { lang, tr } = useDashboardI18n();
+  const money = (amount: number, currency: string) => moneyForLang(amount, currency, lang);
   const followUps = useMemo(() => {
     if (!data) return [];
     return data.referrals

@@ -59,34 +59,39 @@ export default function AccountSettingsPage() {
     setSaving(true);
     setMessage("");
     setIsError(false);
-    const form = new FormData(event.currentTarget);
-
-    const response = await fetch("/api/account/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: form.get("name"),
-        email: form.get("email"),
-        phone: form.get("phone"),
-        currentPassword: form.get("currentPassword"),
-        newPassword: form.get("newPassword"),
-      }),
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      setIsError(true);
-      setMessage(dashboardErrorMessage(data.error, "تعذر حفظ الإعدادات"));
-      setSaving(false);
-      return;
-    }
-
-    setAccount(data.account);
-    setMessage("تم حفظ إعدادات الحساب بنجاح");
     const formElement = event.currentTarget;
-    formElement.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach((input) => { input.value = ""; });
-    setShowCurrentPassword(false);
-    setShowNewPassword(false);
-    setSaving(false);
+    const form = new FormData(formElement);
+
+    try {
+      const response = await fetch("/api/account/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: form.get("name"),
+          email: form.get("email"),
+          phone: form.get("phone"),
+          currentPassword: form.get("currentPassword"),
+          newPassword: form.get("newPassword"),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setIsError(true);
+        setMessage(dashboardErrorMessage(data.error, "تعذر حفظ الإعدادات"));
+        return;
+      }
+
+      setAccount(data.account);
+      setMessage("تم حفظ إعدادات الحساب بنجاح");
+      formElement.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach((input) => { input.value = ""; });
+      setShowCurrentPassword(false);
+      setShowNewPassword(false);
+    } catch {
+      setIsError(true);
+      setMessage("تعذر الاتصال بالخادم. حاول مرة أخرى.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   const initial = (account?.name || "C").trim().charAt(0).toUpperCase();

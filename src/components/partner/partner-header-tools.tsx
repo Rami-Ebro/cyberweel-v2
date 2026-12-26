@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Bell, CheckCircle2, CheckCheck, RefreshCw } from "lucide-react";
@@ -96,9 +98,9 @@ function buildNotifications(projects: PartnerProject[]) {
     .slice(0, 12);
 }
 
-function displayDate(value: string) {
+function displayDate(value: string, lang: "ar" | "en") {
   try {
-    return new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+    return new Intl.DateTimeFormat(lang === "en" ? "en-US" : "ar", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
   } catch {
     return "";
   }
@@ -116,7 +118,7 @@ function storedSeenIds() {
 function reorderHeaderButtons(host: HTMLElement) {
   host.classList.add("flex-wrap", "justify-end");
 
-  const themeButton = host.querySelector<HTMLButtonElement>('button[aria-label="تبديل المظهر"]');
+  const themeButton = host.querySelector<HTMLButtonElement>('button[data-dashboard-theme-toggle]');
   if (themeButton) themeButton.style.order = "4";
 
   const languageButton = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((button) => {
@@ -125,14 +127,12 @@ function reorderHeaderButtons(host: HTMLElement) {
   });
   if (languageButton) languageButton.style.order = "3";
 
-  const logoutButton = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find((button) => {
-    const text = button.textContent || "";
-    return text.includes("تسجيل الخروج") || text.includes("العودة للإدارة") || text.includes("جارٍ الخروج");
-  });
+  const logoutButton = host.querySelector<HTMLButtonElement>("button[data-dashboard-logout]");
   if (logoutButton) logoutButton.style.order = "5";
 }
 
 export function PartnerHeaderTools() {
+  const { lang } = useDashboardI18n();
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const [projects, setProjects] = useState<PartnerProject[]>([]);
   const [open, setOpen] = useState(false);
@@ -313,7 +313,7 @@ export function PartnerHeaderTools() {
                           <ArrowLeft size={15} className="mt-1 shrink-0 text-[#9A7D43] transition group-hover:-translate-x-0.5" />
                         </div>
                         <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{item.body}</p>
-                        <p className="mt-1 text-[11px] text-slate-400">{displayDate(item.timestamp)}</p>
+                        <p className="mt-1 text-[11px] text-slate-400">{displayDate(item.timestamp, lang)}</p>
                       </div>
                     </div>
                   </button>

@@ -3,9 +3,11 @@
 import { Languages } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { createPortal } from "react-dom";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { type DashboardLang, translateDashboardText } from "@/lib/dashboard-i18n";
-import { readLocalStorage, writeLocalStorage } from "@/lib/browser-storage";
+import { readLocalStorage, writeLanguagePreference } from "@/lib/browser-storage";
+import { fieldValidationMessage } from "@/lib/form-validation-i18n";
+import { finishLegacyEnglishBootstrap } from "@/lib/legacy-language-bootstrap";
 
 type DashboardI18nContextValue = {
   lang: DashboardLang;
@@ -23,6 +25,7 @@ const translatedAttributes = new WeakMap<Element, Map<string, { original: string
 const attributes = ["placeholder", "aria-label", "title"];
 
 function isDashboardPath(pathname: string) {
+  if (pathname === "/partner") return false;
   return ["/admin", "/client", "/partner", "/ambassador", "/account", "/login", "/complete-profile", "/dashboard"].some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
@@ -34,7 +37,7 @@ function shouldSkip(node: Node) {
 }
 
 function translateTextNode(node: Node, lang: DashboardLang) {
-  if (node.nodeType !== Node.TEXT_NODE || shouldSkip(node)) return;
+  if (node.nodeType !== Node.TEXT_NODE || shouldSkip(node) || node.parentElement?.closest("textarea")) return;
   const current = node.nodeValue || "";
   const previous = translatedText.get(node);
   const original = !previous || current !== previous.applied ? current : previous.original;
@@ -102,7 +105,7 @@ function PartnerHeaderLanguageButton() {
 
   useEffect(() => {
     const findHost = () => {
-      const themeButton = document.querySelector<HTMLButtonElement>('button[aria-label="تبديل المظهر"]');
+      const themeButton = document.querySelector<HTMLButtonElement>('button[data-dashboard-theme-toggle]');
       if (themeButton?.parentElement) setHost(themeButton.parentElement);
     };
     findHost();
@@ -115,21 +118,19 @@ function PartnerHeaderLanguageButton() {
   return host ? createPortal(<DashboardLanguageButton className="h-11 px-3" />, host) : null;
 }
 
-export function DashboardI18nProvider({ children }: { children: ReactNode }) {
+export function DashboardI18nProvider({ children, initialLang = "ar" }: { children: ReactNode; initialLang?: DashboardLang }) {
   const pathname = usePathname();
   const active = isDashboardPath(pathname);
-  const [lang, setLangState] = useState<DashboardLang>("ar");
+  const [lang, setLangState] = useState<DashboardLang>(initialLang);
 
   useEffect(() => {
-    if (!active) return;
     const stored = readLocalStorage(STORAGE_KEY);
     if (stored === "ar" || stored === "en") {
-      void Promise.resolve().then(() => setLangState(stored));
+      void Promise.resolve().then(() => { setLangState(stored); writeLanguagePreference(stored); });
     }
   }, [active]);
 
   useEffect(() => {
-    if (!active) return;
     const syncLanguage = (event: Event) => {
       const next = (event as CustomEvent<{ lang?: DashboardLang }>).detail?.lang;
       if (next === "ar" || next === "en") setLangState(next);
@@ -140,7 +141,7 @@ export function DashboardI18nProvider({ children }: { children: ReactNode }) {
 
   const setLang = useCallback((next: DashboardLang) => {
     setLangState(next);
-    writeLocalStorage(STORAGE_KEY, next);
+    writeLanguagePreference(next);
     window.dispatchEvent(new CustomEvent(LANGUAGE_EVENT, { detail: { lang: next } }));
   }, []);
 
@@ -149,13 +150,21 @@ export function DashboardI18nProvider({ children }: { children: ReactNode }) {
   const dir: "rtl" | "ltr" = lang === "ar" ? "rtl" : "ltr";
   const context = useMemo(() => ({ lang, dir, setLang, toggleLang, tr }), [dir, lang, setLang, toggleLang, tr]);
 
-  useEffect(() => {
-    if (!active) return;
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.lang = lang;
     root.dir = dir;
-    root.dataset.dashboardLang = lang;
+    if (!active) {
+      delete root.dataset.dashboardLang;
+      // Public pages release the migration guard when their own I18nProvider commits.
+      if (!["/", "/about", "/contact-us", "/how-we-help", "/legal", "/partner", "/share-challenge"].includes(pathname)) finishLegacyEnglishBootstrap(lang);
+      return;
+    }
+    if (pathname === "/admin/smart-links") document.title = lang === "en" ? "Smart Link Management · CyberWeel" : "إدارة الروابط الذكية · CyberWeel";
     translateTree(document.body, lang);
+    // Reveal the English dashboard only after its own labels have been translated.
+    root.dataset.dashboardLang = lang;
+    finishLegacyEnglishBootstrap(lang);
 
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
@@ -166,15 +175,56 @@ export function DashboardI18nProvider({ children }: { children: ReactNode }) {
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: attributes });
     return () => observer.disconnect();
-  }, [active, dir, lang]);
+  }, [active, dir, lang, pathname]);
 
+  // Native browser validation is localized by the current app language, even if
+  // the browser's UI uses another locale. Preserve custom business validation.
   useEffect(() => {
-    if (active) return;
-    delete document.documentElement.dataset.dashboardLang;
-  }, [active]);
+    type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+    const owned = new WeakMap<Field, string>();
+    const isField = (value: EventTarget | null): value is Field =>
+      value instanceof HTMLInputElement || value instanceof HTMLSelectElement || value instanceof HTMLTextAreaElement;
+    const clearOwned = (field: Field) => {
+      if (owned.get(field) === field.validationMessage) field.setCustomValidity("");
+      owned.delete(field);
+    };
+    const handleInvalid = (event: Event) => {
+      if (!isField(event.target)) return;
+      const field = event.target;
+      clearOwned(field);
+      if (field.validity.customError) return; // Phone and other custom validators own their messages.
+      const message = fieldValidationMessage(field.validity, field, document.documentElement.lang !== "en");
+      if (message) {
+        field.setCustomValidity(message);
+        owned.set(field, message);
+      }
+    };
+    const handleInput = (event: Event) => { if (isField(event.target)) clearOwned(event.target); };
+    document.addEventListener("invalid", handleInvalid, true);
+    document.addEventListener("input", handleInput, true);
+    document.addEventListener("change", handleInput, true);
+    return () => {
+      document.removeEventListener("invalid", handleInvalid, true);
+      document.removeEventListener("input", handleInput, true);
+      document.removeEventListener("change", handleInput, true);
+    };
+  }, []);
 
   return (
     <DashboardI18nContext.Provider value={context}>
+      {active && lang === "en" ? <>
+        <style>{`
+          html[lang="en"]:not([data-dashboard-lang="en"]) body { visibility: hidden; }
+          [data-dashboard-locale-loading] { display: none; }
+          html[lang="en"]:not([data-dashboard-lang="en"]) [data-dashboard-locale-loading] {
+            visibility: visible; display: grid; place-items: center; position: fixed;
+            inset: 0; z-index: 150; background: #f5f1e8; color: #111827;
+          }
+        `}</style>
+        <div data-dashboard-locale-loading data-no-dashboard-translate role="status" aria-live="polite">
+          Loading your workspace…
+        </div>
+      </> : null}
       {children}
       {active && pathname.startsWith("/partner/dashboard") ? <PartnerHeaderLanguageButton /> : null}
       {active && pathname !== "/login" && pathname !== "/partner" && pathname !== "/ambassador/dashboard" && pathname !== "/ambassador/action-center" && !pathname.startsWith("/admin") && !pathname.startsWith("/client") && !pathname.startsWith("/partner/dashboard") ? (

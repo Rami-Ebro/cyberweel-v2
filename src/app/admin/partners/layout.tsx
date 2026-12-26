@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -63,24 +65,24 @@ const projectStatusLabel: Record<string, string> = {
 
 function updateProjectFact(card: HTMLElement, labels: string[], nextLabel: string, value: string) {
   const labelNode = Array.from(card.querySelectorAll<HTMLParagraphElement>("p")).find((node) =>
-    labels.includes(node.textContent?.trim() || ""),
+    labels.includes(node.dataset.projectFactLabel || ""),
   );
   if (!labelNode?.parentElement) return;
 
   const valueNode = Array.from(labelNode.parentElement.querySelectorAll<HTMLParagraphElement>("p")).find((node) => node !== labelNode);
+  labelNode.dataset.projectFactLabel = nextLabel;
   labelNode.textContent = nextLabel;
   if (valueNode) valueNode.textContent = value;
 }
 
 function updatePartnerSummary(card: HTMLElement, names: string[]) {
-  const summary = Array.from(card.querySelectorAll<HTMLParagraphElement>("p")).find((node) =>
-    node.textContent?.trim().startsWith("الشركاء:"),
-  );
+  const summary = card.querySelector<HTMLParagraphElement>("[data-project-partner-summary]");
   if (summary) summary.textContent = names.length ? `الشركاء: ${names.join("، ")}` : "الشركاء: غير مسند";
   updateProjectFact(card, ["الشركاء"], "الشركاء", names.length ? `${names.length} شريك` : "غير مسند");
 }
 
 export default function AdminPartnersLayout({ children }: { children: ReactNode }) {
+  const { lang } = useDashboardI18n();
   const [targets, setTargets] = useState<Target[]>([]);
 
   useEffect(() => {
@@ -91,9 +93,7 @@ export default function AdminPartnersLayout({ children }: { children: ReactNode 
     async function sync(force = false) {
       if (cancelled) return;
 
-      const projectCards = Array.from(document.querySelectorAll<HTMLElement>("article")).filter((article) =>
-        Array.from(article.querySelectorAll("summary")).some((summary) => summary.textContent?.includes("تعديل المشروع هنا")),
-      );
+      const projectCards = Array.from(document.querySelectorAll<HTMLElement>("article[data-project-card-id]"));
 
       if (!projectCards.length) {
         lastSignature = "";
@@ -102,7 +102,7 @@ export default function AdminPartnersLayout({ children }: { children: ReactNode 
       }
 
       const signature = projectCards
-        .map((card) => `${card.querySelector("h3")?.textContent || ""}|${card.textContent?.match(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/)?.[0] || ""}`)
+        .map((card) => card.dataset.projectCardId || "")
         .join("||");
 
       if (!force && signature === lastSignature && projectCards.every((card) => card.querySelector("[data-execution-plan-host]"))) return;
@@ -139,10 +139,7 @@ export default function AdminPartnersLayout({ children }: { children: ReactNode 
         const nextTargets: Target[] = [];
 
         for (const project of projects) {
-          const card = projectCards.find((candidate) => {
-            const title = candidate.querySelector("h3")?.textContent?.trim();
-            return title === project.title && candidate.textContent?.includes(project.clientEmail);
-          });
+          const card = projectCards.find((candidate) => candidate.dataset.projectCardId === project.id);
           if (!card) continue;
 
           const runtime = projectRuntimeById.get(project.id);
@@ -162,7 +159,7 @@ export default function AdminPartnersLayout({ children }: { children: ReactNode 
                 ? "مدفوع جزئيًا"
                 : "بانتظار الدفع";
           const financialSummary = totalAmount > 0
-            ? `${paidAmount.toLocaleString("ar")} من ${totalAmount.toLocaleString("ar")} ${project.projectCurrency}`
+            ? `${paidAmount.toLocaleString(lang === "en" ? "en-US" : "ar")} ${lang === "en" ? "of" : "من"} ${totalAmount.toLocaleString(lang === "en" ? "en-US" : "ar")} ${project.projectCurrency}`
             : "لم تبدأ الفوترة";
 
           const stagePartnerNames = [...new Set(
@@ -180,9 +177,7 @@ export default function AdminPartnersLayout({ children }: { children: ReactNode 
           updateProjectFact(card, ["الدفع", "دفع العميل"], "دفع العميل", paymentState);
           updatePartnerSummary(card, displayPartnerNames);
 
-          const editDetails = Array.from(card.querySelectorAll<HTMLDetailsElement>("details")).find((details) =>
-            details.querySelector("summary")?.textContent?.includes("تعديل المشروع هنا"),
-          );
+          const editDetails = card.querySelector<HTMLDetailsElement>("[data-project-edit]");
           if (!editDetails) continue;
 
           let host = card.querySelector<HTMLElement>(`[data-execution-plan-host="${project.id}"]`);
@@ -229,7 +224,7 @@ export default function AdminPartnersLayout({ children }: { children: ReactNode 
       window.removeEventListener("admin-projects-refresh", forceSync);
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [lang]);
 
   return (
     <>

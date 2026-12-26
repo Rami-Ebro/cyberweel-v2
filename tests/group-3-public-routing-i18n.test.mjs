@@ -17,8 +17,10 @@ assert.match(router, /\[pathname, router\]/);
 assert.doesNotMatch(router, /window\.requestAnimationFrame/);
 assert.match(router, /params\.delete\("path"\)/);
 
-assert.match(publicI18n, /useState<Lang>\("ar"\)/);
-assert.match(publicI18n, /Promise\.resolve\(\)\.then\(\(\) => setLangState\(stored\)\)/);
+assert.match(publicI18n, /useState<Lang>\(initialLang\)/);
+assert.match(read("src/app/layout.tsx"), /initialLang = await requestLanguage\(\)/);
+assert.match(read("src/lib/request-language.ts"), /\? "en" : "ar"/);
+assert.match(publicI18n, /Promise\.resolve\(\)\.then\(\(\) => \{ setLangState\(stored\); writeLanguagePreference\(stored\)/);
 assert.doesNotMatch(publicI18n, /useState<Lang>\(\(\) =>/);
 
 assert.match(dashboardI18n, /const partnerApplicationEnglish: Record<string, string>/);

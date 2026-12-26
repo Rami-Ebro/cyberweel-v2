@@ -45,3 +45,14 @@ export function removeSessionStorage(key: string): boolean {
     return false;
   }
 }
+
+export function writeLanguagePreference(lang: "ar" | "en") {
+  writeLocalStorage("cyberweel-lang", lang);
+  if (typeof document !== "undefined") {
+    try {
+      document.cookie = `cyberweel-lang=${lang}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+    } catch {
+      // Locale remains available in local storage if cookies are unavailable.
+    }
+  }
+}

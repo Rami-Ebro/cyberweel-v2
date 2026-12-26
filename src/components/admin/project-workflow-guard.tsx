@@ -54,14 +54,12 @@ function hideProjectLevelPartnerFields(form: HTMLFormElement) {
     hideElementField(form.elements.namedItem(name) as Element | null);
   });
 
-  const partnerSection = Array.from(form.querySelectorAll<HTMLElement>("div")).find((node) =>
-    node.textContent?.includes("بيانات شركاء التنفيذ"),
-  );
+  const partnerSection = form.querySelector<HTMLElement>("[data-project-legacy-partner-section]");
   if (partnerSection) partnerSection.classList.add(HIDDEN_CLASS, "hidden");
 
   const details = form.closest("details");
   const description = details?.querySelector("summary p");
-  if (description && description.textContent?.includes("شريك")) {
+  if (description && isCreationForm(form)) {
     description.textContent = "أدخل بيانات المشروع ومراحله مرة واحدة. إسناد شركاء التنفيذ يتم لاحقًا داخل كل مرحلة.";
   }
 
