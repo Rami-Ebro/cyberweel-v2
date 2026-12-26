@@ -1,3 +1,4 @@
+import { sendPublicRequestMail } from "@/lib/email-delivery-monitor";
 import { createHash, randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { lockReferralIdentity, findDuplicateReferral } from "@/lib/referral-identity-lock";
@@ -227,6 +228,7 @@ export async function POST(request: NextRequest) {
           referralId = referral.id;
         }
         const savedRequest = await tx.publicRequest.create({ data: { id: requestId, payloadHash, kind, subject, fields, attachments, attachmentNames: attachments.map((file) => file.filename), referralId }, select: { id: true, deliveryStatus: true, referralId: true } });
+        await tx.emailDelivery.create({ data: { kind: "PUBLIC_REQUEST", referenceId: requestId } });
         await tx.adminNotification.create({ data: { title: trackReferral ? "طلب مشروع جديد" : "طلب تواصل جديد", body: null, href: "/admin/requests", kind: "PUBLIC_REQUEST_CREATED" } });
         return { request: savedRequest, fresh: true };
       });
@@ -238,54 +240,11 @@ export async function POST(request: NextRequest) {
     const receipt = (deliveryStatus: string) => NextResponse.json({ ok: true, saved: true, requestId: saved.request!.id, referralId: saved.request!.referralId, deliveryStatus }, { status: saved.fresh ? 201 : 200 });
     if (!saved.fresh) return receipt(saved.request.deliveryStatus);
 
-    const apiKey = process.env.RESEND_API_KEY;
-    const recipient = process.env.CONTACT_TO_EMAIL || "hello@cyberweel.com";
-    const from = process.env.CONTACT_FROM_EMAIL || "CyberWeel <onboarding@resend.dev>";
-    const text = fields
-      .map((field) => `${field.label}:\n${field.value}`)
-      .join("\n\n");
-
-    const html = fields
-      .map(
-        (field) =>
-          `<p><strong>${escapeHtml(field.label)}</strong><br>${escapeHtml(field.value).replace(/\n/g, "<br>")}</p>`,
-      )
-      .join("");
-
-    const replyTo = fields.find((field) => field.name === "email")?.value;
-
-    let deliveryStatus = "FAILED";
-    if (apiKey) {
-      try {
-        const response = await fetch("https://api.resend.com/emails", {
-          method: "POST",
-          signal: AbortSignal.timeout(5000),
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-            "Idempotency-Key": "public-request/" + requestId,
-          },
-          body: JSON.stringify({
-            from, to: [recipient], subject, text, html,
-            ...(replyTo ? { reply_to: replyTo } : {}),
-            ...(attachments.length ? { attachments } : {}),
-          }),
-        });
-
-        if (response.ok) deliveryStatus = "ACCEPTED";
-      } catch {
-        // The provider may have accepted the request before a timeout. Never
-        // retry blindly; the durable request is available independently.
-        deliveryStatus = "UNKNOWN";
-      }
-    }
     try {
-      await db.publicRequest.update({ where: { id: requestId }, data: { deliveryStatus, providerAcceptedAt: deliveryStatus === "ACCEPTED" ? new Date() : null } });
+      return receipt(await sendPublicRequestMail(requestId) || "PENDING");
     } catch {
-      // The persisted PENDING status honestly indicates an unresolved delivery.
       return receipt("PENDING");
     }
-    return receipt(deliveryStatus);
   } catch (error) {
     console.error("Contact form error", error instanceof Error ? error.name : "unknown");
     return NextResponse.json(
@@ -297,13 +256,4 @@ export async function POST(request: NextRequest) {
 
 function sanitizeFilename(value: string) {
   return value.replace(/[^\p{L}\p{N}._ -]/gu, "_").slice(0, 120) || "attachment";
-}
-
-function escapeHtml(value: string) {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
 }

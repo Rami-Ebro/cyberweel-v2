@@ -9,7 +9,7 @@ test("public assistant uses one state with a header portal on narrow layouts", (
   const header=src("src/components/layout/site-header-refined.tsx");
   const ai=src("src/components/site/ai-assistant.tsx");
   assert.match(home,/mobileAssistantHostRef=\{setMobileAssistantHost\}/);
-  assert.match(header,/ref=\{mobileAssistantHostRef\} className="shrink-0 xl:hidden"/);
+  assert.match(header,/ref=\{mobileAssistantHostRef\} className="h-11 w-11 shrink-0 xl:hidden"/);
   assert.match(ai,/mobileLauncherHost && createPortal\(/);
   assert.equal((ai.match(/onClick=\{toggleAssistant\}/g)||[]).length,2);
   assert.match(ai,/id="cw-ai-assistant"/);

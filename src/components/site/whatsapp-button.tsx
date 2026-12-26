@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 export function WhatsAppButton({
@@ -14,23 +13,28 @@ export function WhatsAppButton({
   const [show, setShow] = useState(false);
 
   useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 1280px)");
     const onScroll = () => setShow(window.scrollY > 400);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    const sync = () => {
+      window.removeEventListener("scroll", onScroll);
+      if (desktop.matches) {
+        onScroll();
+        window.addEventListener("scroll", onScroll, { passive: true });
+      } else setShow(false);
+    };
+    sync();
+    desktop.addEventListener("change", sync);
+    return () => { window.removeEventListener("scroll", onScroll); desktop.removeEventListener("change", sync); };
   }, []);
 
+
   return (
-    <AnimatePresence>
+    <>
       {show && (
-        <motion.a
+        <a
           href="/wa"
           target="_blank"
           rel="noopener noreferrer"
-          initial={{ opacity: 0, scale: 0.85, y: 10 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.85, y: 10 }}
-          transition={{ duration: 0.25 }}
           className={cn(
             "fixed bottom-[calc(1.5rem+env(safe-area-inset-bottom))] left-4 z-40 flex h-12 w-12 items-center justify-center rounded-full border border-camel/40 bg-ink text-camel shadow-lg transition-colors hover:bg-ink/90 sm:left-6 hidden xl:flex",
             className,
@@ -38,9 +42,9 @@ export function WhatsAppButton({
           aria-label="WhatsApp"
         >
           <WhatsAppIcon className="h-5 w-5 text-camel" />
-        </motion.a>
+        </a>
       )}
-    </AnimatePresence>
+    </>
   );
 }
 

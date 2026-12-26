@@ -1,12 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
 import { Section, SectionHeading } from "@/components/site/section-primitives";
-
-const fadeUp = {
-  hidden: { opacity: 0, y: 20 },
-  show: (i = 0) => ({ opacity: 1, y: 0, transition: { duration: 0.6, delay: i * 0.07 } }),
-};
 
 export function NumberedCards({
   id,
@@ -32,13 +26,8 @@ export function NumberedCards({
       <SectionHeading align="center" eyebrow={eyebrow} title={title} intro={intro} className="mx-auto" />
       <div className={`mt-14 grid gap-6 ${grid}`}>
         {items.map(([itemTitle, text], i) => (
-          <motion.article
+          <article
             key={itemTitle}
-            variants={fadeUp}
-            custom={i}
-            initial="hidden"
-            whileInView="show"
-            viewport={{ once: true, margin: "-60px" }}
             className="group rounded-xl border border-border bg-white p-7 text-center transition-all duration-300 hover:-translate-y-1.5 hover:border-camel/60 hover:shadow-xl hover:shadow-ink/[0.08]"
           >
             <span className="inline-flex rounded-md bg-ink px-3 py-1 font-display text-sm font-semibold tracking-[0.2em] text-floral transition-colors group-hover:bg-camel group-hover:text-ink">
@@ -46,7 +35,7 @@ export function NumberedCards({
             </span>
             <h3 className="mt-5 font-display text-2xl font-normal text-ink sm:text-3xl">{itemTitle}</h3>
             <p className="mx-auto mt-4 max-w-xs text-lg leading-relaxed text-muted-foreground">{text}</p>
-          </motion.article>
+          </article>
         ))}
       </div>
     </Section>

@@ -16,6 +16,7 @@ import { WhatsAppButton } from "@/components/site/whatsapp-button";
 import { BRAND } from "@/lib/site-data";
 import { FinalHomeView } from "@/components/sections/final-home-view";
 import { ShareChallengeView } from "@/components/sections/share-challenge-view";
+import { DeferredAiAssistant } from "@/components/site/deferred-ai-assistant";
 import type { ViewId } from "@/lib/site-data";
 
 function ViewLoading() {
@@ -43,10 +44,6 @@ const AboutView = dynamic(
 const ContactView = dynamic(
   () => import("@/components/sections/contact-view").then((module) => module.ContactView),
   { loading: ViewLoading },
-);
-const CyberWeelAiAssistant = dynamic(
-  () => import("@/components/site/ai-assistant").then((module) => module.CyberWeelAiAssistant),
-  { ssr: false },
 );
 
 const VIEWS: Record<ViewId, React.ComponentType> = {
@@ -117,7 +114,7 @@ function HomeInner({ initialView }: { initialView: ViewId }) {
           <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })} className="focus-ring min-h-11 rounded-md border border-border px-4 py-2 text-sm font-bold text-ink">{t.scrollUtilities.backToTop}</button>
         </div>
         <WhatsAppButton number={BRAND.whatsapp} />
-        <CyberWeelAiAssistant mobileLauncherHost={mobileAssistantHost} />
+        <DeferredAiAssistant mobileLauncherHost={mobileAssistantHost} />
         <ShortcutsHelp open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </div>
     </NavContext.Provider>

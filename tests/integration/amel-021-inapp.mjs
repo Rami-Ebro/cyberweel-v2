@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID, scryptSync } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+assert.equal(process.env.DATABASE_URL,"postgresql://qa021@127.0.0.1:55421/qa021?schema=public","QA only");
+assert.ok(!process.env.RESEND_API_KEY);
+const db=new PrismaClient();
+const url="http://127.0.0.1:3421", origin="http://localhost:3421", prefix="amel021_"+randomUUID(), pw="Local-fixture-only-QA021!";
+const salt=randomBytes(16).toString("hex"), passwordHash=salt+":"+scryptSync(pw,salt,64).toString("hex");
+async function req(path, body, cookie="",method=body===undefined?"GET":"POST"){
+ const r=await fetch(url+path,{method,headers:{origin,"content-type":"application/json",...(cookie?{cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ return {status:r.status,body:await r.json(),cookie:r.headers.get("set-cookie")?.split(";")[0]};
+}
+async function user(name,role,data={}){
+ const email=prefix+"-"+name+"@example.invalid";
+ const u=await db.user.create({data:{email,name:prefix+" "+name,passwordHash,role,isActive:true,...data}});
+ const r=await req("/api/partner/login",{identifier:email,password:pw});
+ assert.equal(r.status,200,JSON.stringify(r.body));assert.ok(r.cookie);return {...u,cookie:r.cookie};
+}
+try {
+ const [identity]=await db.$queryRaw`SELECT current_database() AS name, inet_server_addr()::text AS address, inet_server_port() AS port`;
+ assert.deepEqual(identity,{name:"qa021",address:"127.0.0.1/32",port:55421});
+ const client=await user("client","CLIENT",{clientEnabled:true});
+ const other=await user("other","CLIENT",{clientEnabled:true});
+ const admin=await user("admin","ADMIN",{adminProfile:{create:{isOwner:false,isActive:true,permissions:["clients","messages","files","projects"]}}});
+ const limited=await user("limited","ADMIN",{adminProfile:{create:{isOwner:false,isActive:true,permissions:["clients"]}}});
+ const admin2=await user("admin2","ADMIN",{adminProfile:{create:{isOwner:false,isActive:true,permissions:["clients","messages"]}}});
+ const partner=await user("partner","PARTNER",{partner:{create:{status:"ACTIVE",profileCompletedAt:new Date()}}});
+ const deniedMail=await req("/api/admin/mail-delivery",undefined,limited.cookie);
+ assert.equal(deniedMail.status,403);
+ const deniedMailRun=await req("/api/admin/mail-delivery",{},limited.cookie);
+ assert.equal(deniedMailRun.status,403);
+ console.log("PASS mail delivery monitor and maintenance restricted to owner");
+ const pr=await db.partner.findUniqueOrThrow({where:{userId:partner.id}});
+ const project=await db.clientProject.create({data:{clientId:client.id,title:prefix,status:"IN_PROGRESS"}});
+ const stage=await db.projectStage.create({data:{projectId:project.id,name:"Synthetic stage",amount:100,currency:"USD",status:"IN_PROGRESS"}});
+ const assignment=await db.projectStagePartnerAssignment.create({data:{id:randomUUID(),projectStageId:stage.id,partnerId:pr.id}});
+ const requestId=randomUUID(), msg={requestId,projectId:project.id,body:"Synthetic message"};
+ const results=await Promise.all([req("/api/client/messages",msg,client.cookie),req("/api/client/messages",msg,client.cookie)]);
+ assert.deepEqual(results.map(x=>x.status).sort(),[200,201]);
+ assert.equal(await db.clientMessage.count({where:{id:requestId}}),1);
+ const notification=await db.adminNotification.findMany({where:{kind:"CLIENT_MESSAGE",href:`/admin/clients/${client.id}?manage=messages`}});assert.equal(notification.length,1);
+ const conflict=await req("/api/client/messages",{...msg,projectId:null},other.cookie);assert.equal(conflict.status,409);
+ const a=await req("/api/admin/notifications",undefined,admin.cookie);assert.ok(a.body.notifications.some(x=>x.id===notification[0].id));
+ const denied=await req("/api/admin/notifications",undefined,limited.cookie);assert.ok(denied.status===403||!denied.body.notifications.some(x=>x.id===notification[0].id));
+ const read=await req("/api/admin/notifications",{id:notification[0].id},admin.cookie,"PATCH");assert.equal(read.status,200);
+ const b=await req("/api/admin/notifications",undefined,admin2.cookie);assert.ok(b.body.notifications.some(x=>x.id===notification[0].id&&!x.readAt));
+ console.log("PASS concurrent client message creates exactly one row+notification; cross-client conflict; scoped admin access and independent read state");
+ const reply={action:"message",requestId:randomUUID(),projectId:project.id,body:"Synthetic reply"};
+ const rr=await Promise.all([req("/api/admin/clients/"+client.id,reply,admin.cookie),req("/api/admin/clients/"+client.id,reply,admin.cookie)]);
+ assert.deepEqual(rr.map(x=>x.status).sort(),[200,201]);assert.equal(await db.clientNotification.count({where:{clientId:client.id,section:"messages"}}),1);
+ console.log("PASS admin reply atomic/idempotent");
+ const sub=await req("/api/client/submissions",{projectId:project.id,note:"Synthetic material"},client.cookie);assert.equal(sub.status,201);
+ const path="/api/client/submissions/"+sub.body.submission.id+"/complete";
+ const done=await Promise.all([req(path,{files:[]},client.cookie),req(path,{files:[]},client.cookie)]);assert.ok(done.every(x=>x.status===200));
+ assert.equal(await db.adminNotification.count({where:{kind:"CLIENT_SUBMISSION",href:`/admin/clients/${client.id}?manage=files`}}),1);
+ const review={action:"submission",submissionId:sub.body.submission.id,status:"APPROVED"};
+ const reviews=await Promise.all([req("/api/admin/clients/"+client.id,review,admin.cookie,"PATCH"),req("/api/admin/clients/"+client.id,review,admin.cookie,"PATCH")]);assert.ok(reviews.every(x=>x.status===200));
+ assert.equal(await db.clientNotification.count({where:{clientId:client.id,section:"files"}}),1);
+ console.log("PASS client submission completion and approval notify exactly once");
+ const before=await db.adminNotification.count({where:{kind:"PARTNER_STAGE_REVIEW"}});
+ const submissionPath="/api/partner/stage-assignments/"+assignment.id+"/submissions";
+ const partnerSends=await Promise.all([req(submissionPath,{note:"Synthetic delivery",links:"",files:[]},partner.cookie),req(submissionPath,{note:"Synthetic delivery",links:"",files:[]},partner.cookie)]);
+ assert.deepEqual(partnerSends.map(x=>x.status).sort(),[201,409]);assert.equal(await db.projectStagePartnerSubmission.count({where:{assignmentId:assignment.id}}),1);
+ assert.equal(await db.adminNotification.count({where:{kind:"PARTNER_STAGE_REVIEW"}}),before+1);
+ console.log("PASS partner delivery and review notification atomic concurrent versions");
+ await db.clientNotification.createMany({data:Array.from({length:35},(_,i)=>({clientId:client.id,title:prefix+" "+i,section:"projects"}))});
+ const page=await req("/api/client/notifications",undefined,client.cookie);assert.equal(page.body.notifications.length,30);assert.equal(page.body.unread,37);assert.ok(page.body.nextCursor);
+ const older=await req("/api/client/notifications?cursor="+page.body.nextCursor,undefined,client.cookie);assert.equal(older.body.notifications.length,7);
+ const dashboard=await req("/api/client/dashboard",undefined,client.cookie);assert.equal(dashboard.body.stats.unreadNotifications,37);
+ const foreign=await req("/api/client/notifications",{notificationId:page.body.notifications[0].id},other.cookie);assert.equal(foreign.status,404);
+ const marked=await req("/api/client/notifications",{notificationId:page.body.notifications[0].id},client.cookie);assert.equal(marked.status,200);assert.equal(marked.body.unread,36);
+ console.log("PASS true unread count beyond 30, paginated history, own read only");
+}finally{await db.$disconnect();}

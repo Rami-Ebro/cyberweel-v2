@@ -8,6 +8,7 @@ import {
   MAX_SUBMISSION_FILES,
   MAX_SUBMISSION_FILE_SIZE,
 } from "@/lib/client-submissions";
+import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { db } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -21,6 +22,7 @@ function isPrismaUniqueViolation(error: unknown) {
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
+  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
   const client = await currentClientAccess(request);
   if (!client) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
   const { submissionId } = await context.params;
@@ -39,6 +41,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     include: { project: { select: { id: true, title: true } } },
   });
   if (!initialSubmission) return NextResponse.json({ error: "الإرسال غير موجود" }, { status: 404 });
+  if (initialSubmission.status === "PROCESSING") return NextResponse.json({ error: "تعذر إكمال الإرسال" }, { status: 409 });
   if (initialSubmission.status !== "UPLOADING") {
     return NextResponse.json({ submission: initialSubmission, idempotent: true });
   }
@@ -94,6 +97,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
           include: { project: { select: { id: true, title: true } } },
         });
         if (!current) throw new Error("NOT_FOUND");
+        if (current.status === "PROCESSING" || current.status === "UPLOADING") throw new Error("NOT_FINALIZED");
         return { submission: current, idempotent: true };
       }
 

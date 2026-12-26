@@ -1,6 +1,5 @@
 "use client";
 
-import { motion } from "framer-motion";
 import { ArrowRight } from "lucide-react";
 import { ArchGateway } from "@/components/brand/motif";
 import { useNav } from "@/components/site/nav-context";
@@ -31,7 +30,7 @@ export function FinalHero({ copy, methodology }: { copy: any; methodology: strin
           </div>
           <p className="mt-4 max-w-lg text-base leading-relaxed text-muted-foreground">{copy.ctaNote}</p>
         </div>
-        <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} className="relative mx-auto hidden h-[500px] w-[500px] lg:block">
+        <div className="relative mx-auto hidden h-[500px] w-[500px] lg:block">
           <ArchGateway className="absolute inset-0" />
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             <img src="/cyberweel-logo-final.svg" alt="CyberWeel" className="h-[230px] w-[230px] object-contain drop-shadow-[0_8px_24px_rgba(17,24,39,0.18)]" />
@@ -39,7 +38,7 @@ export function FinalHero({ copy, methodology }: { copy: any; methodology: strin
               {methodology}
             </p>
           </div>
-        </motion.div>
+        </div>
       </div>
     </section>
   );

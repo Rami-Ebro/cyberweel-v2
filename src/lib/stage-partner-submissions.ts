@@ -60,6 +60,7 @@ export async function getStagePartnerSubmission(submissionId: string, assignment
 
 export async function createStagePartnerSubmission(input: {
   assignmentId: string;
+  partnerId: string;
   note: string | null;
   links: string[];
   fileUrls: string[];
@@ -67,14 +68,15 @@ export async function createStagePartnerSubmission(input: {
   fileTypes: string[];
 }) {
   return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "ProjectStagePartnerAssignment" WHERE "id" = ${input.assignmentId} FOR UPDATE`;
     const assignment = await tx.projectStagePartnerAssignment.findUnique({
       where: { id: input.assignmentId },
       include: {
         submissions: { orderBy: { version: "desc" }, take: 1 },
-        projectStage: { select: { status: true, project: { select: { status: true } } } },
+        projectStage: { select: { status: true, name: true, project: { select: { status: true, title: true } } } },
       },
     });
-    if (!assignment) throw new StagePartnerSubmissionError("إسناد المرحلة غير موجود", 404);
+    if (!assignment || assignment.partnerId !== input.partnerId) throw new StagePartnerSubmissionError("إسناد المرحلة غير موجود", 404);
     if (assignment.paymentStatus !== "PENDING" || assignment.status === "COMPLETED") {
       throw new StagePartnerSubmissionError("اعتمدت الإدارة هذا التسليم بالفعل، ولا يمكن إرسال نسخة جديدة");
     }
@@ -109,6 +111,11 @@ export async function createStagePartnerSubmission(input: {
       data: { status: "REVIEW", progress: 100 },
     });
 
+    await tx.adminNotification.create({ data: {
+      title: "تسليم شريك بانتظار المراجعة",
+      body: `${assignment.projectStage.project.title} — ${assignment.projectStage.name} — النسخة ${submission.version}`,
+      href: "/admin/partners?section=projects", kind: "PARTNER_STAGE_REVIEW",
+    } });
     return submission;
   });
 }

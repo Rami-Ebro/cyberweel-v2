@@ -50,6 +50,7 @@ function dependencies(db, audit = [], access = { userId: "admin-1", isOwner: tru
     "@/lib/stage-invoice-link": load("src/lib/stage-invoice-link.ts"),
     "@/lib/refund-policy": load("src/lib/refund-policy.ts"),
     "@/lib/request-security": { hasTrustedOrigin: (r) => r.headers.get("origin") === r.nextUrl.origin, invalidOriginResponse: () => NextResponse.json({}, { status: 403 }) },
+    "@/lib/client-message-delivery": {},
     "@/lib/project-metadata-policy": load("src/lib/project-metadata-policy.ts"),
   };
   deps["@/app/api/admin/projects/route"] = load("src/app/api/admin/projects/route.ts", deps);

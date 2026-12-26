@@ -28,6 +28,9 @@ const moduleScopes: Record<string, Prisma.AdminNotificationWhereInput[]> = {
   projects: [
     { kind: "PARTNER_STAGE_REVIEW", href: "/admin/partners?section=projects" },
   ],
+  messages: [
+    { kind: "CLIENT_MESSAGE", href: { startsWith: "/admin/clients/", endsWith: "?manage=messages" } },
+  ],
   clients: [
     {
       kind: "CLIENT_SUBMISSION",
@@ -40,7 +43,8 @@ export function adminNotificationScope(access: NotificationAccess): Prisma.Admin
   if (access.isOwner) return {};
   const scopes = Object.entries(moduleScopes)
     .filter(([permission]) => access.permissions.includes(permission)
-      && (permission !== "clients" || access.permissions.includes("files")))
+      && (permission !== "clients" || access.permissions.includes("files"))
+      && (permission !== "messages" || access.permissions.includes("clients")))
     .flatMap(([, conditions]) => conditions);
   return scopes.length ? { OR: scopes } : null;
 }

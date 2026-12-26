@@ -23,11 +23,14 @@ export function SectionProgress({
   const [progress, setProgress] = useState(0);
 
   useEffect(() => {
-    const onScroll = () => {
+    // The rail is desktop-only: avoid measuring every section on mobile.
+    const desktop = window.matchMedia("(min-width: 1280px)");
+    let frame = 0;
+    const update = () => {
+      frame = 0;
       const scrollY = window.scrollY;
       const docH = document.documentElement.scrollHeight - window.innerHeight;
       setProgress(docH > 0 ? Math.min(scrollY / docH, 1) : 0);
-
       const mid = scrollY + window.innerHeight * 0.4;
       let current = 0;
       sections.forEach((s, i) => {
@@ -36,10 +39,23 @@ export function SectionProgress({
       });
       setActive(current);
     };
-
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    const onScroll = () => { if (!frame) frame = window.requestAnimationFrame(update); };
+    const sync = () => {
+      window.removeEventListener("scroll", onScroll);
+      window.cancelAnimationFrame(frame);
+      frame = 0;
+      if (desktop.matches) {
+        onScroll();
+        window.addEventListener("scroll", onScroll, { passive: true });
+      }
+    };
+    sync();
+    desktop.addEventListener("change", sync);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", onScroll);
+      desktop.removeEventListener("change", sync);
+    };
   }, [sections]);
 
   const handleClick = (i: number) => {

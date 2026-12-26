@@ -100,6 +100,7 @@ export async function GET(request: NextRequest) {
   );
   const unreadMessages = client.clientMessages.filter((message) => message.fromAdmin && !message.readAt).length;
   const notifications = client.clientNotifications;
+  const unreadNotifications = await db.clientNotification.count({ where: { clientId: client.id, readAt: null } });
   const submissions = client.clientProjects.flatMap((project) =>
     project.submissions.map((submission) => ({
       ...submission,
@@ -119,7 +120,7 @@ export async function GET(request: NextRequest) {
       files: files.length,
       dueInvoices: invoices.filter((invoice) => ["DUE", "OVERDUE"].includes(invoice.status)).length,
       unreadMessages,
-      unreadNotifications: notifications.filter((notification) => !notification.readAt).length,
+      unreadNotifications,
     },
     projects: client.clientProjects.map((project) => {
       const plannedNames = plannedStageNames(project.financialPlan);

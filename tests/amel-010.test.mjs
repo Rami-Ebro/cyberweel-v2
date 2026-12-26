@@ -108,7 +108,7 @@ test("AI lead rejects mixed letters before creating a lead", async () => {
   assert.equal(r.status,400);assert.equal((await r.json()).error,"INVALID_PHONE");
 });
 test("contact form validates before sending any email", async () => {
-  const route=load("src/app/api/contact/route.ts", {"@/lib/upload-security":{validateUploadedFile:fail},"@/lib/db":{db:new Proxy({}, {get:fail})},"@/lib/referral-identity-lock":{},"@/lib/partner-auth":{},"@/lib/partner-referral":{},"@/lib/referral-tracking":{}});
+  const route=load("src/app/api/contact/route.ts", {"@/lib/upload-security":{validateUploadedFile:fail},"@/lib/db":{db:new Proxy({}, {get:fail})},"@/lib/referral-identity-lock":{},"@/lib/partner-auth":{},"@/lib/partner-referral":{},"@/lib/referral-tracking":{},"@/lib/email-delivery-monitor":{sendPublicRequestMail:fail}});
   const data=new FormData();data.set("fields",JSON.stringify([{name:"phone",label:"Phone",value:"abc"}]));
   const r=await route.POST(new NextRequest("http://localhost/api/contact",{method:"POST",body:data}));
   assert.equal(r.status,400);assert.equal((await r.json()).error,"INVALID_PHONE");

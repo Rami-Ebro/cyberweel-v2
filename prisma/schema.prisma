@@ -848,3 +848,28 @@ model CommercialAgreementAcceptance {
   @@unique([projectId, version])
   @@index([projectId, acceptedAt])
 }
+
+/// Metadata only. Account credentials, reset links and mail bodies are never stored here.
+model EmailDelivery {
+  id                String   @id @default(cuid())
+  kind              String
+  referenceId       String
+  status            String   @default("PENDING")
+  attempts          Int      @default(0)
+  providerId        String?  @unique
+  providerEvent     String?
+  providerEventAt   DateTime?
+  providerEventId   String?
+  errorCode         String?
+  nextAttemptAt     DateTime?
+  lastAttemptAt     DateTime?
+  acceptedAt        DateTime?
+  deliveredAt       DateTime?
+  lastCheckedAt     DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([kind, referenceId])
+  @@index([status, nextAttemptAt])
+  @@index([status, lastCheckedAt])
+}

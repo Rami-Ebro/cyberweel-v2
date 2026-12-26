@@ -18,7 +18,6 @@ async function sendAccountInvitation(
   language: AccountInvitationLanguage,
 ): Promise<ClientInvitationResult> {
   const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) return { sent: false, error: "EMAIL_NOT_CONFIGURED" };
   const token = randomBytes(32).toString("hex");
   const invitation = await db.passwordResetToken.create({
       data: {
@@ -33,13 +32,13 @@ async function sendAccountInvitation(
 
   const emailCopy = accountInvitationCopy(audience, language, invitationUrl);
 
-  const result = await deliverInvitation({ to: email, ...emailCopy }, { apiKey, from });
-  if (!result.sent) {
+  const result = await deliverInvitation({ to: email, ...emailCopy }, { apiKey, from, tracking: { referenceId: invitation.id, kind: "INVITATION" } });
+  if (!result.sent && !result.uncertain) {
     // A failed retry must not invalidate a previously delivered, still-valid link.
     await db.passwordResetToken.update({ where: { id: invitation.id }, data: { usedAt: new Date() } });
     return result;
   }
-  return { sent: true, invitationUrl: process.env.VERCEL_ENV === "preview" ? invitationUrl : undefined };
+  return { sent: result.sent, ...(result.error ? { error: result.error } : {}) };
 }
 
 export async function sendClientInvitation(

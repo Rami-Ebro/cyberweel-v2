@@ -247,10 +247,10 @@ function serviceStatusUi(status: ServiceStatus, arabic: boolean) {
   return { label: arabic ? "جارٍ التحقق من الخدمة…" : "Checking service…", dot: "bg-slate-400 animate-pulse" };
 }
 
-export function CyberWeelAiAssistant({ mobileLauncherHost }: { mobileLauncherHost?: HTMLElement | null }) {
+export function CyberWeelAiAssistant({ mobileLauncherHost, initialOpen = false }: { mobileLauncherHost?: HTMLElement | null; initialOpen?: boolean }) {
   const { lang } = useI18n();
   const arabicSite = lang === "ar";
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialOpen);
   const [chat, setChat] = useState<ChatState>(() => initialState(arabicSite));
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -259,7 +259,7 @@ export function CyberWeelAiAssistant({ mobileLauncherHost }: { mobileLauncherHos
   const [leadOpen, setLeadOpen] = useState(false);
   const [leadBusy, setLeadBusy] = useState(false);
   const [leadError, setLeadError] = useState("");
-  const [serviceStatus, setServiceStatus] = useState<ServiceStatus>("idle");
+  const [serviceStatus, setServiceStatus] = useState<ServiceStatus>(initialOpen ? "checking" : "idle");
   const [speechSupported, setSpeechSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const [speechError, setSpeechError] = useState("");
@@ -310,6 +310,12 @@ export function CyberWeelAiAssistant({ mobileLauncherHost }: { mobileLauncherHos
       recognitionRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!initialOpen) return;
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 80);
+    return () => window.clearTimeout(timer);
+  }, [initialOpen]);
 
   const closeAssistant = useCallback(() => {
     recognitionRef.current?.abort();

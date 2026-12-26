@@ -482,7 +482,7 @@ export function MailtoForm({
               {isArabic ? "شكرًا لك" : "Thank you"}
             </h2>
             <p className="mt-4 text-base leading-8 text-muted-foreground">
-              {deliveryStatus !== "ACCEPTED" ? (isArabic ? "حُفظ طلبك لدى فريق CyberWeel. لم يتأكد إرسال إشعار البريد، ولا تحتاج إلى إعادة إرسال الطلب." : "Your request is saved with CyberWeel. Email notification was not confirmed, but you do not need to submit the request again.") : successMessage ??
+              {!["ACCEPTED", "DELIVERED"].includes(deliveryStatus) ? (isArabic ? "حُفظ طلبك لدى فريق CyberWeel. لم يتأكد إرسال إشعار البريد، ولا تحتاج إلى إعادة إرسال الطلب." : "Your request is saved with CyberWeel. Email notification was not confirmed, but you do not need to submit the request again.") : successMessage ??
                 (isArabic
                   ? "وصل طلبك بنجاح، وسنراجعه ونتواصل معك قريبًا."
                   : "Your request was received successfully. We will review it and contact you soon.")}

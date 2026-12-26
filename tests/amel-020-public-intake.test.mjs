@@ -18,6 +18,7 @@ function harness({provider="reject", saveFails=false, updateFails=false}={}) {
       create: async ({data}) => { const row={...data,deliveryStatus:"PENDING"}; rows.set(data.id,row); return row; },
       update: async ({where,data}) => { if(updateFails) throw Error("synthetic update failure"); Object.assign(rows.get(where.id),data); events.push("status"); }
     },
+    emailDelivery: {create:async()=>({})},
     user: {findFirst:async()=>null},
     partnerReferral: {create: async ({data})=>{ referrals.push(data);return {id:"ref-1"};}},
     adminNotification: {create:async()=>{events.push("notification");}},
@@ -32,6 +33,11 @@ function harness({provider="reject", saveFails=false, updateFails=false}={}) {
     "@/lib/partner-auth":{phoneIdentityCandidates:()=>[]},
     "@/lib/partner-referral":{parseAmbassadorReferralCode:()=>null,parsePartnerReferralCode:()=>null},
     "@/lib/referral-tracking":{REFERRAL_CODE_COOKIE:"ref",LEGACY_PARTNER_REFERRAL_COOKIE:"legacy"},
+    "@/lib/email-delivery-monitor": {sendPublicRequestMail:async(id)=>{
+      assert.equal(events.at(-1),"committed");assert.ok(rows.has(id));events.push("mail");
+      const status=provider==="throws"?"UNKNOWN":provider==="accept"?"ACCEPTED":"FAILED";
+      await db.publicRequest.update({where:{id},data:{deliveryStatus:status}});return status;
+    }},
     "next/server":{NextRequest,NextResponse},
   };
   const fetch=async()=>{assert.equal(events.at(-1),"committed");assert.ok(rows.has(key));events.push("mail");if(provider==="throws")throw Error("synthetic network failure");return new Response("",{status:provider==="accept"?200:502});};

@@ -7,6 +7,7 @@ import { Eye, EyeOff, Home, KeyRound, Mail, Phone, Save, ShieldCheck, UserRound 
 import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Logo } from "@/components/brand/logo";
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 import { dashboardErrorMessage } from "@/lib/dashboard-labels";
 
 type Account = {
@@ -26,6 +27,7 @@ const roleLabel: Record<Account["role"], string> = {
 
 export default function AccountSettingsPage() {
   const router = useRouter();
+  const { tr } = useDashboardI18n();
   const [account, setAccount] = useState<Account | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -115,15 +117,15 @@ export default function AccountSettingsPage() {
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
         <div className="mb-7">
           <p className="text-sm font-black text-[#9A7D43]">حساب CyberWeel</p>
-          <h1 className="mt-1 text-3xl font-black sm:text-4xl">إعدادات الحساب</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-500">حدّث بياناتك الشخصية وكلمة المرور من مكان واحد.</p>
+          <h1 className="mt-1 text-3xl font-black sm:text-4xl">{tr("إعدادات الحساب")}</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-7 text-slate-500">{tr("حدّث بياناتك الشخصية وكلمة المرور من مكان واحد.")}</p>
         </div>
 
         {loading && <div className="rounded-3xl border border-[#D8D2C4] bg-white p-10 text-center font-black shadow-sm">جارٍ تحميل بيانات الحساب...</div>}
 
         {message && (
           <div className={`mb-6 rounded-2xl border p-4 font-black ${isError ? "border-red-200 bg-red-50 text-red-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}>
-            {message}
+            {tr(message)}
           </div>
         )}
 
@@ -132,8 +134,8 @@ export default function AccountSettingsPage() {
             <aside className="h-fit rounded-3xl bg-[#111827] p-6 text-white shadow-xl lg:sticky lg:top-6">
               <div className="flex flex-col items-center text-center">
                 <div className="grid h-24 w-24 place-items-center rounded-full border-4 border-white/10 bg-[#B89A5A] text-4xl font-black text-[#111827] shadow-lg">{initial}</div>
-                <h2 className="mt-5 text-2xl font-black">{account.name || "حساب CyberWeel"}</h2>
-                <span className="mt-2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-black text-white/80">{roleLabel[account.role]}</span>
+                <h2 className="mt-5 text-2xl font-black">{account.name ? <span data-no-dashboard-translate>{account.name}</span> : tr("حساب CyberWeel")}</h2>
+                <span className="mt-2 rounded-full bg-white/10 px-4 py-1.5 text-xs font-black text-white/80">{tr(roleLabel[account.role])}</span>
               </div>
 
               <div className="mt-7 space-y-3 border-t border-white/10 pt-6 text-sm">
