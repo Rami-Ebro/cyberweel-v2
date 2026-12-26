@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { requestLanguage } from "@/lib/request-language";
+import { LEGACY_LANGUAGE_BOOTSTRAP, LEGACY_LANGUAGE_GUARD } from "@/lib/legacy-language-bootstrap";
 import { Inter, Cormorant_Garamond, Noto_Sans_Arabic, Amiri } from "next/font/google";
 import "./globals.css";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -145,9 +146,14 @@ export default async function RootLayout({
 
   return (
     <html lang={initialLang} dir={initialLang === "ar" ? "rtl" : "ltr"} suppressHydrationWarning>
+      <head>
+        <style>{LEGACY_LANGUAGE_GUARD}</style>
+        {initialLang === "ar" && <script dangerouslySetInnerHTML={{ __html: LEGACY_LANGUAGE_BOOTSTRAP }} />}
+      </head>
       <body
         className={`${inter.variable} ${cormorant.variable} ${notoSansArabic.variable} ${amiri.variable} font-sans antialiased bg-background text-foreground`}
       >
+        <div data-legacy-english-loading data-no-dashboard-translate role="status" aria-live="polite">Loading CyberWeel…</div>
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

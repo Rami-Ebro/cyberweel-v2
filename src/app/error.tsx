@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 
 import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+import { finishLegacyEnglishBootstrap } from "@/lib/legacy-language-bootstrap";
 
 export default function ErrorPage({
   error,
@@ -13,6 +14,7 @@ export default function ErrorPage({
 }) {
   const { lang } = useDashboardI18n();
   const arabic = lang === "ar";
+  useLayoutEffect(() => { finishLegacyEnglishBootstrap(lang); }, [lang]);
   useEffect(() => {
     console.error("[public-site-error]", error);
   }, [error]);

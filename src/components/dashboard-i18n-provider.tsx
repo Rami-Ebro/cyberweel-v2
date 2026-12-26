@@ -7,6 +7,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useL
 import { type DashboardLang, translateDashboardText } from "@/lib/dashboard-i18n";
 import { readLocalStorage, writeLanguagePreference } from "@/lib/browser-storage";
 import { fieldValidationMessage } from "@/lib/form-validation-i18n";
+import { finishLegacyEnglishBootstrap } from "@/lib/legacy-language-bootstrap";
 
 type DashboardI18nContextValue = {
   lang: DashboardLang;
@@ -155,12 +156,15 @@ export function DashboardI18nProvider({ children, initialLang = "ar" }: { childr
     root.dir = dir;
     if (!active) {
       delete root.dataset.dashboardLang;
+      // Public pages release the migration guard when their own I18nProvider commits.
+      if (!["/", "/about", "/contact-us", "/how-we-help", "/legal", "/partner", "/share-challenge"].includes(pathname)) finishLegacyEnglishBootstrap(lang);
       return;
     }
     if (pathname === "/admin/smart-links") document.title = lang === "en" ? "Smart Link Management · CyberWeel" : "إدارة الروابط الذكية · CyberWeel";
     translateTree(document.body, lang);
     // Reveal the English dashboard only after its own labels have been translated.
     root.dataset.dashboardLang = lang;
+    finishLegacyEnglishBootstrap(lang);
 
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {

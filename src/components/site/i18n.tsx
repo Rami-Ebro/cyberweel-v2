@@ -1,10 +1,11 @@
 "use client";
 
-import { createContext, useContext, useCallback, useEffect, useState } from "react";
+import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import type { Lang } from "@/lib/site-data";
 import { CONTENT } from "@/lib/site-data";
 import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 import { writeLanguagePreference } from "@/lib/browser-storage";
+import { finishLegacyEnglishBootstrap } from "@/lib/legacy-language-bootstrap";
 
 type I18nValue = {
   lang: Lang;
@@ -312,6 +313,8 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.lang = t.htmlLang;
     document.documentElement.dir = dir;
   }, [lang, dir, t.htmlLang]);
+
+  useLayoutEffect(() => { finishLegacyEnglishBootstrap(lang); }, [lang]);
 
   return (
     <I18nContext.Provider value={{ lang, setLang, toggleLang, t, dir }}>
