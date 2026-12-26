@@ -1,3 +1,4 @@
+import { validatePhone } from "@/lib/partner-contact";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db } from "@/lib/db";
@@ -40,12 +41,15 @@ export async function POST(request: NextRequest) {
 
   const parsed = leadSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json({ error: "INVALID_LEAD" }, { status: 400 });
+    const invalidPhone = parsed.error.issues.some((issue) => issue.path[0] === "phone");
+    return NextResponse.json({ error: invalidPhone ? "INVALID_PHONE" : "INVALID_LEAD" }, { status: 400 });
   }
 
   const name = cleanPlainText(parsed.data.name, 120);
   const email = cleanPlainText(parsed.data.email, 254).toLowerCase();
-  const phone = cleanPlainText(parsed.data.phone, 40);
+  const parsedPhone = validatePhone(parsed.data.phone);
+  if (!parsedPhone.ok) return NextResponse.json({ error: "INVALID_PHONE" }, { status: 400 });
+  const phone = parsedPhone.phone || "";
   const company = cleanPlainText(parsed.data.company, 160);
   const need = cleanPlainText(parsed.data.need, 3000);
   const service = cleanPlainText(parsed.data.suggestedServiceArabic, 180);

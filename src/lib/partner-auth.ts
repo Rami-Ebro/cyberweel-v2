@@ -1,3 +1,4 @@
+import { partnerPhoneDigits } from "@/lib/partner-contact";
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 export const PARTNER_SESSION_COOKIE = "cyberweel_partner_session";
@@ -57,7 +58,7 @@ export function normalizeEmail(value: string): string {
 }
 
 export function normalizePhone(value: string): string {
-  const trimmed = value.trim();
+  const trimmed = partnerPhoneDigits(value);
   const hasPlus = trimmed.startsWith("+");
   const digits = trimmed.replace(/\D/g, "");
   return digits ? `${hasPlus ? "+" : ""}${digits}` : "";
@@ -81,6 +82,12 @@ export function phoneIdentityCandidates(value: string): string[] {
     candidates.add(`00${digits}`);
   }
 
+  // Historical profiles may contain Arabic-script digits. Match their exact
+  // digit-script equivalents without rewriting stored account data.
+  for (const candidate of [...candidates]) {
+    candidates.add(candidate.replace(/\d/g, digit => String.fromCharCode(0x660 + Number(digit))));
+    candidates.add(candidate.replace(/\d/g, digit => String.fromCharCode(0x6f0 + Number(digit))));
+  }
   return [...candidates];
 }
 

@@ -1,3 +1,4 @@
+import { validatePhone } from "@/lib/partner-contact";
 import { NextRequest, NextResponse } from "next/server";
 import {
   consumeRateLimit,
@@ -96,6 +97,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    for (const field of parsedFields.slice(0, 20)) {
+      if (field && typeof field.name === "string" && field.name.trim() === "phone") {
+        const parsedPhone = validatePhone(field.value);
+        if (!parsedPhone.ok) return NextResponse.json({ ok: false, error: "INVALID_PHONE" }, { status: 400 });
+        field.value = parsedPhone.phone || "";
+      }
+    }
     const fields = parsedFields
       .slice(0, 20)
       .map((field) => ({

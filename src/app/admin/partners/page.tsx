@@ -1,5 +1,7 @@
 "use client";
 
+import { PhoneInput } from "@/components/ui/phone-input";
+
 import Link from "next/link";
 import { FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -970,7 +972,7 @@ export default function AdminPartnersPage() {
                   <input name="email" type="email" defaultValue={admin?.email || ""} required className="field" />
                 </Field>
                 <Field label="رقم الهاتف">
-                  <input name="phone" defaultValue={admin?.phone || ""} className="field" />
+                  <PhoneInput name="phone" defaultValue={admin?.phone || ""} className="field" />
                 </Field>
                 <div className="mt-3 flex items-center gap-2 font-black">
                   <KeyRound className="h-5 w-5" />

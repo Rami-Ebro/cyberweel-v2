@@ -1,5 +1,7 @@
 "use client";
 
+import { PhoneInput } from "@/components/ui/phone-input";
+
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { ChevronDown, Eye, EyeOff, MailPlus, PauseCircle, PlayCircle, UserPlus, UsersRound } from "lucide-react";
@@ -220,7 +222,7 @@ export default function AdminClientsPage() {
             <div className="grid gap-4 md:grid-cols-2">
               <label className="grid gap-2 font-bold">اسم العميل<input name="name" required minLength={2} defaultValue={client.name || ""} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal" /></label>
               <label className="grid gap-2 font-bold">البريد الإلكتروني<input name="email" type="email" required defaultValue={client.email} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal" /></label>
-              <label className="grid gap-2 font-bold">رقم الهاتف<input name="phone" defaultValue={client.phone || ""} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal" /></label>
+              <label className="grid gap-2 font-bold">رقم الهاتف<PhoneInput name="phone" defaultValue={client.phone || ""} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal" /></label>
               <label className="grid gap-2 font-bold">الشركة<input name="company" defaultValue={client.company || ""} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal" /></label>
               <label className="grid gap-2 font-bold">اللغة<select name="preferredLanguage" defaultValue={client.preferredLanguage || "ar"} className="rounded-xl border border-[#D8D2C4] bg-white px-4 py-3 font-normal"><option value="ar">العربية</option><option value="en">English</option></select></label>
               {client.ambassadorAttribution ? (
@@ -268,7 +270,7 @@ export default function AdminClientsPage() {
             <div className="grid gap-4 md:grid-cols-2">
               <input name="name" required minLength={2} placeholder="اسم العميل" className="rounded-xl border border-[#D8D2C4] px-4 py-3" />
               <input name="email" type="email" required placeholder="البريد الإلكتروني" className="rounded-xl border border-[#D8D2C4] px-4 py-3" />
-              <input name="phone" placeholder="الهاتف — اختياري" className="rounded-xl border border-[#D8D2C4] px-4 py-3" />
+              <PhoneInput name="phone" placeholder="الهاتف — اختياري" className="rounded-xl border border-[#D8D2C4] px-4 py-3" />
               <input name="company" placeholder="الشركة — اختياري" className="rounded-xl border border-[#D8D2C4] px-4 py-3" />
               <select name="preferredLanguage" defaultValue="ar" className="rounded-xl border border-[#D8D2C4] bg-white px-4 py-3"><option value="ar">العربية</option><option value="en">English</option></select>
               <select name="isActive" defaultValue="ACTIVE" className="rounded-xl border border-[#D8D2C4] bg-white px-4 py-3"><option value="ACTIVE">الحساب فعال</option><option value="SUSPENDED">الحساب معلّق</option></select>

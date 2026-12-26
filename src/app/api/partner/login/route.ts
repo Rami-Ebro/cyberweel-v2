@@ -3,6 +3,7 @@ import {
   createPartnerSession,
   normalizeEmail,
   normalizePhone,
+  phoneIdentityCandidates,
   partnerSessionCookieOptions,
   verifyPassword,
   PARTNER_SESSION_COOKIE,
@@ -41,11 +42,21 @@ export async function POST(request: NextRequest) {
   const email = isEmail ? normalizedIdentifier : "";
   const phone = isEmail ? "" : normalizedIdentifier;
 
-  const matchingUsers = await db.user.findMany({
+  let matchingUsers = await db.user.findMany({
     where: isEmail ? { email } : { phone },
     include: { partner: true, ambassador: true, adminProfile: true },
     take: 2,
   });
+  if (!isEmail && phone && matchingUsers.length === 0) {
+    // Legacy Arabic digit values may predate canonical storage. Only try the
+    // same digit sequence in another script, not a different country prefix.
+    const legacyCandidates = phoneIdentityCandidates(phone).filter((candidate) => candidate !== phone && normalizePhone(candidate) === phone);
+    if (legacyCandidates.length) matchingUsers = await db.user.findMany({
+      where: { phone: { in: legacyCandidates } },
+      include: { partner: true, ambassador: true, adminProfile: true },
+      take: 2,
+    });
+  }
   if (!isEmail && matchingUsers.length > 1) {
     return NextResponse.json({ error: "هذا الهاتف مرتبط بأكثر من حساب. استخدم البريد الإلكتروني للدخول." }, { status: 409 });
   }

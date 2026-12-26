@@ -1,3 +1,4 @@
+import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { NextRequest, NextResponse } from "next/server";
 import { accountAccessSelect, hasUnifiedAccountAccess } from "@/lib/account-access";
 import { MAX_ACCOUNT_PASSWORD_LENGTH, requireCurrentPasswordForSensitiveAccountChange } from "@/lib/account-security";
@@ -6,7 +7,7 @@ import {
   PARTNER_SESSION_COOKIE,
   hashPassword,
   normalizeEmail,
-  normalizePhone,
+  phoneIdentityCandidates,
   readPartnerSession,
 } from "@/lib/partner-auth";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
@@ -54,7 +55,7 @@ export async function PATCH(request: NextRequest) {
   const body = await request.json().catch(() => null);
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   const emailInput = typeof body?.email === "string" ? body.email.trim() : "";
-  const phoneInput = typeof body?.phone === "string" ? body.phone.trim() : "";
+
   const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
   const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
 
@@ -70,13 +71,9 @@ export async function PATCH(request: NextRequest) {
     }
   }
 
-  if (phoneInput.length > 80) {
-    return NextResponse.json({ error: "رقم واتساب غير صالح" }, { status: 400 });
-  }
-  const phone = phoneInput ? normalizePhone(phoneInput) : null;
-  if (phoneInput && (phone ?? "").replace(/\D/g, "").length < 8) {
-    return NextResponse.json({ error: "رقم واتساب غير صالح. أضف رمز الدولة" }, { status: 400 });
-  }
+  const parsedPhone = validatePhone(body?.phone, { previous: user.phone });
+  if (!parsedPhone.ok) return NextResponse.json({ error: PHONE_ERROR_AR, code: "INVALID_PHONE" }, { status: 400 });
+  const phone = parsedPhone.phone;
 
   if (newPassword && (newPassword.length < 8 || newPassword.length > MAX_ACCOUNT_PASSWORD_LENGTH)) {
     return NextResponse.json({ error: "كلمة المرور الجديدة يجب أن تكون بين 8 و256 حرفًا" }, { status: 400 });
@@ -102,7 +99,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (phoneChanged && phone) {
-    const duplicate = await db.user.findFirst({ where: { phone, NOT: { id: user.id } }, select: { id: true } });
+    const duplicate = await db.user.findFirst({ where: { phone: { in: phoneIdentityCandidates(phone) }, NOT: { id: user.id } }, select: { id: true } });
     if (duplicate) return NextResponse.json({ error: "رقم واتساب مستخدم مسبقًا" }, { status: 409 });
   }
 

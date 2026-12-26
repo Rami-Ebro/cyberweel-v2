@@ -1,5 +1,7 @@
 "use client";
 
+import { PhoneInput } from "@/components/ui/phone-input";
+
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -543,7 +545,7 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
                 <div className="grid gap-3 md:grid-cols-2">
                   <label className="grid gap-2 font-bold">الاسم<input name="name" required minLength={2} defaultValue={client.name || ""} className="field font-normal" /></label>
                   <label className="grid gap-2 font-bold">البريد الإلكتروني<input name="email" type="email" required defaultValue={client.email} className="field font-normal" /></label>
-                  <label className="grid gap-2 font-bold">رقم الهاتف<input name="phone" defaultValue={client.phone || ""} className="field font-normal" /></label>
+                  <label className="grid gap-2 font-bold">رقم الهاتف<PhoneInput name="phone" defaultValue={client.phone || ""} className="field font-normal" /></label>
                   <label className="grid gap-2 font-bold">الشركة<input name="company" defaultValue={client.company || ""} className="field font-normal" /></label>
                   <label className="grid gap-2 font-bold">اللغة<select name="preferredLanguage" defaultValue={client.preferredLanguage || "ar"} className="field font-normal"><option value="ar">العربية</option><option value="en">English</option></select></label>
                   <label className="grid gap-2 font-bold">مصدر العميل<input name="clientSource" defaultValue={client.clientSource || ""} className="field font-normal" /></label>

@@ -426,6 +426,7 @@ export async function PATCH(request: NextRequest) {
         name: body?.name,
         email: body?.email,
         phone: body?.phone,
+        rolePhone: partner.phone,
       });
       const workAreas = stringList(body?.workAreas); const supportServices = stringList(body?.supportServices); const cooperationTypes = stringList(body?.cooperationTypes); const paymentMethods = stringList(body?.paymentMethods);
       const age = body?.age === "" || body?.age == null ? null : Number(body.age);
@@ -442,7 +443,7 @@ export async function PATCH(request: NextRequest) {
         const partnerProfile = await tx.partner.update({
           where: { id },
           data: {
-            phone: profile.phone,
+            ...(profile.phone !== partner.user.phone ? { phone: profile.phone } : {}),
             age,
             educationLevel: textValue(body?.educationLevel, 120) || null,
             educationSpecialty: textValue(body?.educationSpecialty, 160) || null,
@@ -536,13 +537,13 @@ export async function PATCH(request: NextRequest) {
     if (!(await canAdmin(request, "partners"))) {
       return NextResponse.json({ error: "لا تملك صلاحية إدارة الشركاء" }, { status: 403 });
     }
-    const partner = await db.partner.findUnique({ where: { id }, select: { id: true, userId: true } });
+    const partner = await db.partner.findUnique({ where: { id }, select: { id: true, userId: true, phone: true, user: { select: { phone: true } } } });
     if (!partner) return NextResponse.json({ error: "حساب الشريك غير موجود" }, { status: 404 });
     try {
-      const profile = await validatedAdminUserProfile({ userId: partner.userId, name: body?.name, email: body?.email, phone: body?.phone });
+      const profile = await validatedAdminUserProfile({ userId: partner.userId, name: body?.name, email: body?.email, phone: body?.phone, rolePhone: partner.phone });
       const updated = await db.$transaction(async (tx) => {
         const user = await tx.user.update({ where: { id: partner.userId }, data: profile, select: { name: true, email: true, phone: true, isActive: true } });
-        await tx.partner.update({ where: { id: partner.id }, data: { phone: profile.phone } });
+        if (profile.phone !== partner.user.phone) await tx.partner.update({ where: { id: partner.id }, data: { phone: profile.phone } });
         return user;
       });
       return NextResponse.json({ user: updated });

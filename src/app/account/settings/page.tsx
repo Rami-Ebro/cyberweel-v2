@@ -1,5 +1,7 @@
 "use client";
 
+import { PhoneInput } from "@/components/ui/phone-input";
+
 import Link from "next/link";
 import { Eye, EyeOff, Home, KeyRound, Mail, Phone, Save, ShieldCheck, UserRound } from "lucide-react";
 import { FormEvent, useEffect, useState } from "react";
@@ -157,7 +159,7 @@ export default function AccountSettingsPage() {
                   </div>
                   <div>
                     <label className="mb-2 block text-sm font-black">رقم واتساب</label>
-                    <input name="phone" type="tel" defaultValue={account.phone || ""} placeholder="مثال: +963 9xx xxx xxx" dir="ltr" className="w-full rounded-2xl border border-[#D8D2C4] bg-white px-4 py-3.5 text-right outline-none transition focus:border-[#B89A5A] focus:ring-4 focus:ring-[#B89A5A]/10" />
+                    <PhoneInput name="phone" type="tel" defaultValue={account.phone || ""} placeholder="مثال: +963 9xx xxx xxx" dir="ltr" className="w-full rounded-2xl border border-[#D8D2C4] bg-white px-4 py-3.5 text-right outline-none transition focus:border-[#B89A5A] focus:ring-4 focus:ring-[#B89A5A]/10" />
                     <p className="mt-2 text-xs text-slate-500">أدخل الرقم مع رمز الدولة.</p>
                   </div>
                 </div>

@@ -1,8 +1,9 @@
+import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { MAX_ACCOUNT_PASSWORD_LENGTH, requireCurrentPasswordForSensitiveAccountChange } from "@/lib/account-security";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { AdminUserProfileError, validatedAdminUserProfile } from "@/lib/admin-user-profile";
 import { db } from "@/lib/db";
-import { hashPassword, normalizeEmail, normalizePhone, PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
+import { hashPassword, normalizeEmail, PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -49,7 +50,9 @@ export async function PATCH(request: NextRequest) {
   const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";
   const newPassword = typeof body?.newPassword === "string" ? body.newPassword : "";
   const requestedEmail = typeof body?.email === "string" ? normalizeEmail(body.email) : admin.email;
-  const requestedPhone = typeof body?.phone === "string" ? normalizePhone(body.phone) || null : admin.phone;
+  const parsedPhone = validatePhone(body?.phone, { previous: admin.phone });
+  if (!parsedPhone.ok) return NextResponse.json({ error: PHONE_ERROR_AR, code: "INVALID_PHONE" }, { status: 400 });
+  const requestedPhone = parsedPhone.phone;
 
   if (newPassword && (newPassword.length < 8 || newPassword.length > MAX_ACCOUNT_PASSWORD_LENGTH)) {
     return NextResponse.json({ error: "كلمة المرور الجديدة يجب أن تكون بين 8 و256 حرفًا" }, { status: 400 });

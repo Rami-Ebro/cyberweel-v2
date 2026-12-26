@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import ts from 'typescript';
+import * as phoneValidation from '../src/lib/partner-contact.ts';
 
 const require = createRequire(import.meta.url);
 function loadModule(path, mocks) {
@@ -87,7 +88,7 @@ test('a failed invitation only revokes the new token and preserves older links',
 
 function referralRoute({ existingReferral = null, existingUser = null } = {}) {
   const events = [];
-  const identity = loadModule('../src/lib/partner-auth.ts', {});
+  const identity = loadModule('../src/lib/partner-auth.ts', { '@/lib/partner-contact': phoneValidation });
   const db = {
     partnerReferral: { findFirst: async (query) => { events.push(['lookup', query]); return existingReferral; } },
     user: { findFirst: async () => existingUser },
@@ -97,7 +98,7 @@ function referralRoute({ existingReferral = null, existingUser = null } = {}) {
     }),
   };
   const route = loadModule('../src/app/api/ambassador/dashboard/route.ts', {
-    '@/lib/db': { db }, '@/lib/user-identity': identity,
+    '@/lib/db': { db }, '@/lib/user-identity': identity, '@/lib/partner-contact': phoneValidation,
     '@/lib/admin-permissions': {}, '@/lib/ambassador-rewards': {},
     '@/lib/ambassador-auth': { currentAmbassador: async () => ({ id: 'u1', email: 'ambassador@example.com', phone: '+963999999999', name: 'Ambassador', ambassador: { id: 'a1', referralNumber: 1, profileCompletedAt: new Date() } }) },
     '@/lib/partner-referral': { formatAmbassadorReferralCode: () => 'CWA-0001' },

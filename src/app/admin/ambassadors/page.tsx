@@ -1,5 +1,7 @@
 "use client";
 
+import { PhoneInput } from "@/components/ui/phone-input";
+
 import Link from "next/link";
 import { FormEvent, Fragment, useEffect, useState } from "react";
 import { ChevronDown, UserRoundCheck } from "lucide-react";
@@ -433,7 +435,7 @@ function AmbassadorEditForm({
     <form onSubmit={(event) => void onSubmit(event, ambassador.id)} className="grid gap-3 md:grid-cols-4">
       <label className="grid gap-2 font-bold">الاسم<input name="name" required minLength={2} defaultValue={ambassador.user.name || ""} className="rounded-lg border bg-white p-3 font-normal" /></label>
       <label className="grid gap-2 font-bold">البريد الإلكتروني<input name="email" type="email" required defaultValue={ambassador.user.email} className="rounded-lg border bg-white p-3 font-normal" /></label>
-      <label className="grid gap-2 font-bold">رقم الهاتف<input name="phone" defaultValue={ambassador.user.phone || ""} className="rounded-lg border bg-white p-3 font-normal" /></label>
+      <label className="grid gap-2 font-bold">رقم الهاتف<PhoneInput name="phone" defaultValue={ambassador.user.phone || ""} className="rounded-lg border bg-white p-3 font-normal" /></label>
       <label className="grid gap-2 font-bold">العمر<input name="age" type="number" min="1" max="120" defaultValue={ambassador.age ?? ""} className="rounded-lg border bg-white p-3 font-normal" /></label>
       <div className="flex flex-wrap gap-2 md:col-span-4">
         <button disabled={busy} className="min-h-11 rounded-lg bg-[#111827] px-4 py-3 font-black text-white disabled:opacity-40">{busy ? "جارٍ الحفظ..." : "حفظ بيانات السفير"}</button>
