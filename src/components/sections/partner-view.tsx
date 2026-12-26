@@ -103,8 +103,8 @@ export function PartnerView() {
 
       {active && (
         <div className="fixed inset-0 z-[120] flex items-center justify-center bg-ink/70 p-4" role="dialog" aria-modal="true">
-          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-background p-6 shadow-2xl sm:p-8">
-            <div className="mb-6 flex items-start justify-between gap-4"><div><p className="text-sm font-bold text-accent">{data[active].eyebrow}</p><h2 className="mt-2 font-display text-2xl font-semibold text-ink">{data[active].cta}</h2></div><button type="button" onClick={() => setActive(null)} aria-label={ar ? "إغلاق" : "Close"} className="focus-ring rounded-md p-2 text-muted-foreground hover:bg-muted"><X className="h-5 w-5" /></button></div>
+          <div className="max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-full min-w-0 max-w-2xl overflow-y-auto overscroll-contain rounded-2xl bg-background p-4 shadow-2xl sm:p-8">
+            <div className="mb-6 flex items-start justify-between gap-4"><div><p className="text-sm font-bold text-accent">{data[active].eyebrow}</p><h2 className="mt-2 font-display text-2xl font-semibold text-ink">{data[active].cta}</h2></div><button type="button" onClick={() => setActive(null)} aria-label={ar ? "إغلاق" : "Close"} className="focus-ring flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"><X className="h-5 w-5" /></button></div>
 <CollaborationApplicationForm type={active === "partner" ? "PARTNER" : "AMBASSADOR"} arabic={ar} />
           </div>
         </div>

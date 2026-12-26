@@ -49,7 +49,7 @@ export function ContactSidebar({ isArabic, onProject }: Props) {
               <Icon className="h-5 w-5 text-accent" />
             </div>
             <h3 className="mt-4 font-display text-lg font-medium text-ink">{title}</h3>
-            <p className="mt-2 text-base leading-relaxed text-muted-foreground group-hover:text-ink">{text}</p>
+            <p className="mt-2 break-words text-base leading-relaxed text-muted-foreground group-hover:text-ink"><span dir={href ? "ltr" : undefined} className="[unicode-bidi:isolate]">{text}</span></p>
           </>
         );
 

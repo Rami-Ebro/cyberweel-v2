@@ -10,8 +10,8 @@ const register = read("src/app/partner/register/page.tsx");
 const legal = read("src/components/site/legal-page-client.tsx");
 const referral = read("src/app/ref/[code]/route.ts");
 
-assert.match(header, /sm:hidden"><Logo size=\{42\}/);
-assert.match(header, /hidden sm:inline-flex"><Wordmark/);
+assert.match(header, /xl:hidden"><Logo size=\{42\}/);
+assert.match(header, /hidden xl:inline-flex"><Wordmark/);
 assert.match(language, /h-11 min-w-11/);
 assert.match(theme, /h-11 w-11/);
 assert.match(sheet, /h-dvh w-3\/4 overflow-y-auto overscroll-contain/);

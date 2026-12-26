@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { DashboardLanguageButton } from "@/components/dashboard-i18n-provider";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, BadgeDollarSign, CheckCircle2, Copy, MessageCircle, Sparkles, Target, UserPlus, UsersRound } from "lucide-react";
@@ -122,7 +123,7 @@ function AmbassadorActionCenterContent({ previewId }: { previewId: string | null
   }
 
   if (error) {
-    return <main dir="rtl" className="grid min-h-screen place-items-center bg-[#F7F3EB] p-6"><div className="max-w-lg rounded-3xl bg-white p-8 text-center shadow-sm"><h1 className="text-2xl font-black">تعذر تحميل مركز العمل</h1><p className="mt-3 text-slate-600">{error}</p><Link href={dashboardHref} className="mt-6 inline-flex rounded-xl bg-slate-950 px-5 py-3 font-black text-white">العودة إلى اللوحة</Link></div></main>;
+    return <main dir="rtl" className="grid min-h-screen place-items-center bg-[#F7F3EB] p-6"><div className="max-w-lg rounded-3xl bg-white p-8 text-center shadow-sm"><h1 className="text-2xl font-black">تعذر تحميل مركز العمل</h1><p className="mt-3 text-slate-600">{error}</p><div className="mt-4"><DashboardLanguageButton /></div><Link href={dashboardHref} className="mt-6 inline-flex rounded-xl bg-slate-950 px-5 py-3 font-black text-white">العودة إلى اللوحة</Link></div></main>;
   }
 
   if (!data) return <main className="grid min-h-screen place-items-center bg-[#F7F3EB]"><div className="h-12 w-12 animate-spin rounded-full border-4 border-[#B89A5A] border-t-transparent" /></main>;
@@ -136,7 +137,7 @@ function AmbassadorActionCenterContent({ previewId }: { previewId: string | null
             <h1 className="mt-2 text-3xl font-black sm:text-4xl">ماذا سننجز اليوم، {data.ambassador.name}؟</h1>
             <p className="mt-3 max-w-2xl leading-7 text-white/65">بدل مراقبة الأرقام فقط، ابدأ من الخطوة التي تقرّب الإحالة من نتيجة فعلية.</p>
           </div>
-          <Link href={dashboardHref} className="inline-flex items-center justify-center gap-2 rounded-2xl border border-white/15 px-5 py-3 font-black text-white"><ArrowLeft size={18} />اللوحة الحالية</Link>
+          <div className="flex flex-wrap items-center gap-2"><DashboardLanguageButton className="h-11 px-3" /><Link href={dashboardHref} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl border border-white/15 px-5 py-3 font-black text-white"><ArrowLeft size={18} />اللوحة الحالية</Link></div>
         </header>
 
         {data.isAdminPreview && <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 font-bold text-amber-800">معاينة الإدارة — مركز العمل للقراءة فقط.</div>}
