@@ -1,5 +1,6 @@
+import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { db } from "@/lib/db";
-import { normalizeEmail, normalizePhone, phoneIdentityCandidates } from "@/lib/partner-auth";
+import { normalizeEmail, phoneIdentityCandidates } from "@/lib/partner-auth";
 import { parseAmbassadorReferralCode, parsePartnerReferralCode } from "@/lib/partner-referral";
 import { LEGACY_PARTNER_REFERRAL_COOKIE, REFERRAL_CODE_COOKIE } from "@/lib/referral-tracking";
 import {
@@ -22,8 +23,9 @@ export async function POST(request: NextRequest) {
 
   const body = await request.json().catch(() => null);
   const email = typeof body?.email === "string" ? normalizeEmail(body.email) : "";
-  const rawPhone = typeof body?.phone === "string" ? body.phone.trim() : "";
-  const phone = rawPhone ? normalizePhone(rawPhone) || rawPhone : "";
+  const parsedPhone = validatePhone(body?.phone);
+  if (!parsedPhone.ok) return NextResponse.json({ error: PHONE_ERROR_AR, code: "INVALID_PHONE" }, { status: 400 });
+  const phone = parsedPhone.phone || "";
   const explicitCode = typeof body?.referralCode === "string" ? body.referralCode.trim() : "";
   const storedCode = request.cookies.get(REFERRAL_CODE_COOKIE)?.value?.trim() || "";
   const attributionCode = explicitCode || storedCode;

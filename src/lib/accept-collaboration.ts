@@ -1,3 +1,4 @@
+import { validatePhone } from "@/lib/partner-contact";
 import { db } from "@/lib/db";
 import { hashPassword, normalizeEmail, normalizePhone, phoneIdentityCandidates } from "@/lib/partner-auth";
 import { assertNameAvailable, normalizeDisplayName, NAME_TAKEN_MESSAGE } from "@/lib/user-identity";
@@ -60,6 +61,8 @@ async function ensurePartnerForUser(
   },
   notes: string,
 ) {
+  const parsedPhone = validatePhone(application.phone);
+  const applicationPhone = parsedPhone.ok ? parsedPhone.phone : null;
   const existing = await tx.partner.findUnique({ where: { userId } });
   if (existing) {
     return tx.partner.update({
@@ -71,7 +74,7 @@ async function ensurePartnerForUser(
         age: existing.age ?? application.age,
         educationLevel: existing.educationLevel || application.educationLevel,
         educationSpecialty: existing.educationSpecialty || application.educationSpecialty,
-        phone: existing.phone || application.phone,
+        phone: existing.phone || applicationPhone,
         countryRegion: existing.countryRegion || application.countryRegion,
         partnerType: existing.partnerType || application.partnerType,
         workAreas: existing.workAreas.length ? existing.workAreas : application.workAreas,
@@ -84,7 +87,7 @@ async function ensurePartnerForUser(
         shortBio: existing.shortBio || application.shortBio,
         paymentMethods: existing.paymentMethods.length ? existing.paymentMethods : application.paymentMethods,
         otherPaymentMethod: existing.otherPaymentMethod || application.otherPaymentMethod,
-        profileCompletedAt: existing.profileCompletedAt || (application.partnerType ? new Date() : null),
+        profileCompletedAt: existing.profileCompletedAt || (application.partnerType && (existing.phone || applicationPhone) ? new Date() : null),
         decisionNotes: notes || existing.decisionNotes,
         decidedAt: new Date(),
       },
@@ -102,7 +105,7 @@ async function ensurePartnerForUser(
         age: linked.age ?? application.age,
         educationLevel: linked.educationLevel || application.educationLevel,
         educationSpecialty: linked.educationSpecialty || application.educationSpecialty,
-        phone: linked.phone || application.phone,
+        phone: linked.phone || applicationPhone,
         countryRegion: linked.countryRegion || application.countryRegion,
         partnerType: linked.partnerType || application.partnerType,
         workAreas: linked.workAreas.length ? linked.workAreas : application.workAreas,
@@ -115,7 +118,7 @@ async function ensurePartnerForUser(
         shortBio: linked.shortBio || application.shortBio,
         paymentMethods: linked.paymentMethods.length ? linked.paymentMethods : application.paymentMethods,
         otherPaymentMethod: linked.otherPaymentMethod || application.otherPaymentMethod,
-        profileCompletedAt: linked.profileCompletedAt || (application.partnerType ? new Date() : null),
+        profileCompletedAt: linked.profileCompletedAt || (application.partnerType && (linked.phone || applicationPhone) ? new Date() : null),
         decisionNotes: notes || linked.decisionNotes,
         decidedAt: new Date(),
       },
@@ -131,7 +134,7 @@ async function ensurePartnerForUser(
       age: application.age,
       educationLevel: application.educationLevel,
       educationSpecialty: application.educationSpecialty,
-      phone: application.phone,
+      phone: applicationPhone,
       countryRegion: application.countryRegion,
       partnerType: application.partnerType,
       workAreas: application.workAreas,
@@ -145,7 +148,7 @@ async function ensurePartnerForUser(
       paymentMethods: application.paymentMethods,
       otherPaymentMethod: application.otherPaymentMethod,
       payoutMethods: application.paymentMethods.join("، ") || null,
-      profileCompletedAt: application.partnerType ? new Date() : null,
+      profileCompletedAt: application.partnerType && applicationPhone ? new Date() : null,
       decisionNotes: notes || null,
       decidedAt: new Date(),
     },
@@ -196,7 +199,8 @@ async function resolveOrCreateUser(
   password: string,
 ) {
   const email = normalizeEmail(application.email);
-  const phone = application.phone ? normalizePhone(application.phone) || application.phone.trim() : null;
+  const parsedPhone = validatePhone(application.phone);
+  const phone = parsedPhone.ok ? parsedPhone.phone : null;
   const name = normalizeDisplayName(application.name);
 
   const [emailOwner, phoneOwners] = await Promise.all([

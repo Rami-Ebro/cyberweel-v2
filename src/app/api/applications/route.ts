@@ -1,8 +1,8 @@
-import { partnerContactError, partnerPhoneDigits } from "@/lib/partner-contact";
+import { partnerContactError, validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { db } from "@/lib/db";
 import { consumeRateLimit, hasTrustedOrigin, invalidOriginResponse, rateLimitResponse } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
-import { findNameConflict, NAME_TAKEN_MESSAGE, normalizeDisplayName, normalizeEmail, normalizePhone, phoneIdentityCandidates } from "@/lib/user-identity";
+import { findNameConflict, NAME_TAKEN_MESSAGE, normalizeDisplayName, normalizeEmail, phoneIdentityCandidates } from "@/lib/user-identity";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { assessPartnerApplicationIdentity } from "@/lib/partner-application-identity";
 
@@ -19,12 +19,14 @@ export async function POST(request: NextRequest) {
   const type = body?.type === "AMBASSADOR" ? "AMBASSADOR" : body?.type === "PARTNER" ? "PARTNER" : null;
   const name = typeof body?.name === "string" ? normalizeDisplayName(body.name) : "";
   const email = typeof body?.email === "string" ? normalizeEmail(body.email) : "";
-  const rawPhone = typeof body?.phone === "string" ? body.phone : "";
+  const rawPhone = body?.phone;
   if (type === "PARTNER") {
-    const field = partnerContactError(name, email, rawPhone);
+    const field = partnerContactError(name, email, typeof rawPhone === "string" ? rawPhone : "");
     if (field) return NextResponse.json({ error: "INVALID_APPLICATION", field }, { status: 400 });
   }
-  const phone = normalizePhone(type === "PARTNER" ? partnerPhoneDigits(rawPhone) : rawPhone);
+  const phoneResult = validatePhone(rawPhone, { required: type === "PARTNER" });
+  if (!phoneResult.ok) return NextResponse.json({ error: "INVALID_APPLICATION", field: "phone", message: PHONE_ERROR_AR }, { status: 400 });
+  const phone = phoneResult.phone || "";
   const age = Number(body?.age);
   const selectedEducationLevel = typeof body?.educationLevel === "string" ? body.educationLevel.trim() : "";
   const educationLevelOther = typeof body?.educationLevelOther === "string" ? body.educationLevelOther.trim() : "";

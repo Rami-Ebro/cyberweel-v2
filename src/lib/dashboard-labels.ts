@@ -178,6 +178,7 @@ const dashboardErrorLabels: Record<string, string> = {
   INVALID_STATUS: "الحالة المحددة غير صالحة.",
   TEMP_PASSWORD_REQUIRED: "أدخل كلمة مرور مؤقتة من 10 أحرف على الأقل.",
   EMAIL_EXISTS: "يوجد حساب بهذا البريد الإلكتروني بالفعل.",
+  INVALID_PHONE: "أدخل رقم هاتف صحيحًا من 8 أرقام على الأقل دون حروف.",
   PHONE_EXISTS: "يوجد حساب بهذا الرقم بالفعل.",
   PARTNER_ALREADY_EXISTS: "يوجد حساب شريك بهذه البيانات بالفعل.",
   PARTNER_APPLICATION_EXISTS: "يوجد طلب شراكة بهذه البيانات بالفعل.",

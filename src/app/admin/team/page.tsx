@@ -1,5 +1,7 @@
 "use client";
 
+import { PhoneInput } from "@/components/ui/phone-input";
+
 import { FormEvent, useEffect, useState } from "react";
 import { ChevronDown, Eye, EyeOff, PauseCircle, PlayCircle, ShieldCheck, UserPlus } from "lucide-react";
 import { AdminShell } from "@/components/admin/admin-shell";
@@ -194,7 +196,7 @@ export default function AdminTeamPage() {
                     <div className="mt-5 grid gap-4 md:grid-cols-3">
                       <label className="grid gap-2 font-bold">الاسم<input name="name" required minLength={2} disabled={isProtected} defaultValue={member.name || ""} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal disabled:bg-slate-100" /></label>
                       <label className="grid gap-2 font-bold">البريد الإلكتروني<input name="email" type="email" required disabled={isProtected} defaultValue={member.email} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal disabled:bg-slate-100" /></label>
-                      <label className="grid gap-2 font-bold">رقم الهاتف<input name="phone" disabled={isProtected} defaultValue={member.phone || ""} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal disabled:bg-slate-100" /></label>
+                      <label className="grid gap-2 font-bold">رقم الهاتف<PhoneInput name="phone" disabled={isProtected} defaultValue={member.phone || ""} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-normal disabled:bg-slate-100" /></label>
                     </div>
                     <div className="mt-5">
                       <PermissionGrid permissions={permissions} selected={member.adminProfile?.isOwner ? permissions : member.adminProfile?.permissions || []} disabled={isProtected} />

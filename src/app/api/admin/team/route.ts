@@ -1,7 +1,8 @@
+import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { ADMIN_PERMISSIONS, currentAdminAccess } from "@/lib/admin-permissions";
-import { hashPassword, normalizeEmail, normalizePhone } from "@/lib/partner-auth";
+import { hashPassword, normalizeEmail, phoneIdentityCandidates } from "@/lib/partner-auth";
 import { AdminUserProfileError, validatedAdminUserProfile } from "@/lib/admin-user-profile";
 import { writeAdminAudit } from "@/lib/admin-audit";
 
@@ -52,11 +53,12 @@ export async function POST(request: NextRequest) {
   }
 
   const isEmail = identifier.includes("@");
-  const email = isEmail ? normalizeEmail(identifier) : `${normalizePhone(identifier).replace("+", "")}@phone.cyberweel.local`;
-  const phone = isEmail ? null : normalizePhone(identifier);
-  if (!isEmail && (phone ?? "").length < 8) return NextResponse.json({ error: "رقم واتساب غير صالح" }, { status: 400 });
+  const parsedPhone = validatePhone(isEmail ? null : identifier, { required: !isEmail });
+  if (!parsedPhone.ok) return NextResponse.json({ error: PHONE_ERROR_AR, code: "INVALID_PHONE" }, { status: 400 });
+  const phone = parsedPhone.phone;
+  const email = isEmail ? normalizeEmail(identifier) : `${(phone || "").replace("+", "")}@phone.cyberweel.local`;
 
-  const exists = await db.user.findFirst({ where: { OR: [{ email }, ...(phone ? [{ phone }] : [])] }, select: { id: true } });
+  const exists = await db.user.findFirst({ where: { OR: [{ email }, ...(phone ? [{ phone: { in: phoneIdentityCandidates(phone) } }] : [])] }, select: { id: true } });
   if (exists) return NextResponse.json({ error: "البريد أو رقم واتساب مستخدم مسبقًا" }, { status: 409 });
 
   const member = await db.$transaction(async (tx) => { const created = await tx.user.create({ data: {

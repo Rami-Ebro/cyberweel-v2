@@ -1,5 +1,6 @@
+import { validatePhone } from "@/lib/partner-contact";
 import { db } from "@/lib/db";
-import { PARTNER_SESSION_COOKIE, normalizePhone, phoneIdentityCandidates, readPartnerSession } from "@/lib/partner-auth";
+import { PARTNER_SESSION_COOKIE, phoneIdentityCandidates, readPartnerSession } from "@/lib/partner-auth";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -108,7 +109,9 @@ export async function POST(request: NextRequest) {
     const specialty = value(body?.specialty);
     const experience = value(body?.experience, 5000);
     const availability = value(body?.availability);
-    const phone = value(body?.phone, 40);
+    const parsedPhone = validatePhone(body?.phone, { required: true, previous: user.partner.phone });
+    if (!parsedPhone.ok) return NextResponse.json({ error: "INVALID_PHONE" }, { status: 400 });
+    const phone = parsedPhone.phone;
     if (!Number.isInteger(age) || age < 1 || age > 120 || !educationLevel || !specialty || !experience || !availability || !phone) {
       return NextResponse.json({ error: "REQUIRED_FIELDS" }, { status: 400 });
     }
@@ -131,8 +134,10 @@ export async function POST(request: NextRequest) {
 
   if (capability === "AMBASSADOR" && user.ambassador) {
     const age = Number(body?.age);
-    const rawPhone = value(body?.phone, 40);
-    const phone = normalizePhone(rawPhone) || rawPhone;
+    const priorPhone = user.phone || user.ambassador.phone;
+    const parsedPhone = validatePhone(body?.phone, { required: true, previous: priorPhone });
+    if (!parsedPhone.ok) return NextResponse.json({ error: "INVALID_PHONE" }, { status: 400 });
+    const phone = parsedPhone.phone;
     const country = value(body?.country);
     const contactMethod = value(body?.contactMethod);
     const payoutMethod = value(body?.payoutMethod);
@@ -147,24 +152,25 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const phoneOwner = await db.user.findFirst({
+    const phoneChanged = phone !== priorPhone;
+    const phoneOwner = phoneChanged ? await db.user.findFirst({
       where: {
         id: { not: user.id },
         phone: { in: phoneIdentityCandidates(phone) },
       },
       select: { id: true },
-    });
+    }) : null;
     if (phoneOwner) {
       return NextResponse.json({ error: "PHONE_EXISTS" }, { status: 409 });
     }
 
     await db.$transaction([
-      db.user.update({ where: { id: user.id }, data: { phone } }),
+      ...(phoneChanged ? [db.user.update({ where: { id: user.id }, data: { phone } })] : []),
       db.ambassador.update({
         where: { id: user.ambassador.id },
         data: {
           age,
-          phone,
+          ...(phoneChanged ? { phone } : {}),
           country,
           contactMethod,
           payoutMethod,

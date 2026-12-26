@@ -1,5 +1,7 @@
 "use client";
 
+import { PhoneInput } from "@/components/ui/phone-input";
+
 import Link from "next/link";
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -285,7 +287,7 @@ export default function AdminPartnerDetailsPage() {
             <form onSubmit={saveProfile} className="grid gap-4 border-t border-[#E6E0D4] p-6 md:grid-cols-2">
               <Field label="الاسم"><input required minLength={2} name="name" defaultValue={partner.user.name || ""} className="field" /></Field>
               <Field label="البريد الإلكتروني"><input required type="email" name="email" defaultValue={partner.user.email} className="field" dir="ltr" /></Field>
-              <Field label="رقم الهاتف"><input name="phone" defaultValue={partner.user.phone || partner.phone || ""} className="field" dir="ltr" /></Field>
+              <Field label="رقم الهاتف"><PhoneInput name="phone" defaultValue={partner.user.phone || partner.phone || ""} className="field" dir="ltr" /></Field>
               <Field label="العمر"><input type="number" min="1" max="120" name="age" defaultValue={partner.age ?? ""} className="field" /></Field>
               <Field label="المستوى التعليمي / الشهادة"><input name="educationLevel" maxLength={120} defaultValue={partner.educationLevel || ""} className="field" /></Field>
               <Field label="التخصص التعليمي (إن وجد)"><input name="educationSpecialty" maxLength={160} defaultValue={partner.educationSpecialty || ""} className="field" /></Field>

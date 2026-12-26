@@ -1,7 +1,8 @@
+import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { canAdmin } from "@/lib/admin-permissions";
-import { hashPassword, normalizeEmail, normalizePhone } from "@/lib/partner-auth";
+import { hashPassword, normalizeEmail, phoneIdentityCandidates } from "@/lib/partner-auth";
 import { sendClientInvitation } from "@/lib/client-invitation";
 import { formatAmbassadorReferralCode } from "@/lib/partner-referral";
 import {
@@ -84,7 +85,9 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null);
   const name = typeof body?.name === "string" ? normalizeDisplayName(body.name) : "";
   const email = typeof body?.email === "string" ? normalizeEmail(body.email) : "";
-  const phone = typeof body?.phone === "string" ? normalizePhone(body.phone) : "";
+  const parsedPhone = validatePhone(body?.phone);
+  if (!parsedPhone.ok) return NextResponse.json({ error: PHONE_ERROR_AR, code: "INVALID_PHONE" }, { status: 400 });
+  const phone = parsedPhone.phone || "";
   const company = typeof body?.company === "string" ? body.company.trim() : "";
   const preferredLanguage = body?.preferredLanguage === "en" ? "en" : "ar";
   const clientSource = typeof body?.clientSource === "string" ? body.clientSource.trim() : "";
@@ -98,7 +101,6 @@ export async function POST(request: NextRequest) {
   if (name.length < 2 || !email.includes("@") || email.length > 254) {
     return NextResponse.json({ error: "الاسم والبريد الإلكتروني الصحيح مطلوبان" }, { status: 400 });
   }
-  if (phone && phone.length < 8) return NextResponse.json({ error: "رقم الهاتف غير صالح" }, { status: 400 });
   if (password && password.length < 8) {
     return NextResponse.json({ error: "كلمة المرور يجب أن تكون 8 أحرف على الأقل" }, { status: 400 });
   }
@@ -122,7 +124,7 @@ export async function POST(request: NextRequest) {
         adminProfile: { select: { id: true } },
       },
     }),
-    phone ? db.user.findFirst({ where: { phone }, select: { id: true, role: true, name: true, email: true } }) : null,
+    phone ? db.user.findFirst({ where: { phone: { in: phoneIdentityCandidates(phone) } }, select: { id: true, role: true, name: true, email: true } }) : null,
     referralId
       ? db.partnerReferral.findUnique({
           where: { id: referralId },
@@ -324,8 +326,9 @@ export async function PATCH(request: NextRequest) {
       typeof body?.name === "string" ? normalizeDisplayName(body.name) : client.name || "";
     const email =
       typeof body?.email === "string" ? normalizeEmail(body.email) : client.email;
-    const phoneRaw = typeof body?.phone === "string" ? body.phone : client.phone || "";
-    const phone = phoneRaw ? normalizePhone(phoneRaw) : "";
+    const parsedPhone = validatePhone(body?.phone, { previous: client.phone });
+    if (!parsedPhone.ok) return NextResponse.json({ error: PHONE_ERROR_AR, code: "INVALID_PHONE" }, { status: 400 });
+    const phone = parsedPhone.phone;
     const company =
       typeof body?.company === "string" ? body.company.trim() : client.company || "";
     const preferredLanguage =
@@ -343,7 +346,6 @@ export async function PATCH(request: NextRequest) {
     if (!email.includes("@") || email.length > 254) {
       return NextResponse.json({ error: "البريد الإلكتروني غير صالح" }, { status: 400 });
     }
-    if (phone && phone.length < 8) return NextResponse.json({ error: "رقم الهاتف غير صالح" }, { status: 400 });
 
     const [nameConflict, emailOwner, phoneOwner] = await Promise.all([
       findNameConflict(name, client.id),
@@ -353,9 +355,9 @@ export async function PATCH(request: NextRequest) {
             select: { id: true, role: true, clientEnabled: true },
           })
         : null,
-      phone
+      phone && phone !== client.phone
         ? db.user.findFirst({
-            where: { phone, id: { not: client.id } },
+            where: { phone: { in: phoneIdentityCandidates(phone) }, id: { not: client.id } },
             select: { id: true, role: true },
           })
         : null,
@@ -384,7 +386,7 @@ export async function PATCH(request: NextRequest) {
 
     data.name = name;
     data.email = email;
-    data.phone = phone || null;
+    data.phone = phone;
     data.company = company || null;
     data.preferredLanguage = preferredLanguage;
     data.clientSource = clientSource || null;

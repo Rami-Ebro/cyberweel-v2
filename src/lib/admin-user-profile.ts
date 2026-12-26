@@ -1,5 +1,6 @@
+import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { db } from "@/lib/db";
-import { normalizeEmail, normalizePhone } from "@/lib/partner-auth";
+import { normalizeEmail, phoneIdentityCandidates } from "@/lib/partner-auth";
 import { findNameConflict, normalizeDisplayName } from "@/lib/user-identity";
 
 export class AdminUserProfileError extends Error {
@@ -13,19 +14,24 @@ export async function validatedAdminUserProfile(input: {
   name: unknown;
   email: unknown;
   phone: unknown;
+  rolePhone?: string | null;
 }) {
   const name = typeof input.name === "string" ? normalizeDisplayName(input.name) : "";
   const email = typeof input.email === "string" ? normalizeEmail(input.email) : "";
-  const phone = typeof input.phone === "string" ? normalizePhone(input.phone) : "";
+  const current = await db.user.findUnique({ where: { id: input.userId }, select: { phone: true } });
+  if (!current) throw new AdminUserProfileError("الحساب غير موجود", 404);
+  const unchangedRolePhone = !current.phone && typeof input.rolePhone === "string" && input.rolePhone.length > 0 && input.phone === input.rolePhone;
+  const parsedPhone = validatePhone(unchangedRolePhone ? undefined : input.phone, { previous: current.phone });
+  if (!parsedPhone.ok) throw new AdminUserProfileError(PHONE_ERROR_AR);
+  const phone = parsedPhone.phone;
 
   if (name.length < 2) throw new AdminUserProfileError("الاسم مطلوب (حرفان على الأقل)");
   if (!email.includes("@") || email.length > 254) throw new AdminUserProfileError("البريد الإلكتروني غير صالح");
-  if (phone && phone.length < 8) throw new AdminUserProfileError("رقم الهاتف غير صالح");
 
   const [nameConflict, emailOwner, phoneOwner] = await Promise.all([
     findNameConflict(name, input.userId),
     db.user.findFirst({ where: { email, id: { not: input.userId } }, select: { id: true } }),
-    phone ? db.user.findFirst({ where: { phone, id: { not: input.userId } }, select: { id: true } }) : null,
+    phone && phone !== current.phone ? db.user.findFirst({ where: { phone: { in: phoneIdentityCandidates(phone) }, id: { not: input.userId } }, select: { id: true } }) : null,
   ]);
 
   if (nameConflict) throw new AdminUserProfileError("هذا الاسم مستخدم بالفعل، يرجى اختيار اسم آخر.", 409);

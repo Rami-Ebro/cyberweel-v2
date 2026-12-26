@@ -1,3 +1,4 @@
+import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { db } from "@/lib/db";
 import { normalizePhone, phoneIdentityCandidates } from "@/lib/user-identity";
 import { canAdmin } from "@/lib/admin-permissions";
@@ -350,7 +351,9 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null);
   const name = typeof body?.name === "string" ? body.name.trim() : "";
   const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
-  const phone = typeof body?.phone === "string" ? normalizePhone(body.phone) : "";
+  const parsedPhone = validatePhone(body?.phone);
+  if (!parsedPhone.ok) return NextResponse.json({ error: "INVALID_PHONE", message: PHONE_ERROR_AR }, { status: 400 });
+  const phone = parsedPhone.phone || "";
   const contactMethod = (typeof body?.contactMethod === "string" ? body.contactMethod.trim() : "") || phone || email;
   const company = typeof body?.company === "string" ? body.company.trim() : "";
   const needs = typeof body?.needs === "string" ? body.needs.trim() : "";

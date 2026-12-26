@@ -1,5 +1,8 @@
 "use client";
 
+import { validatePhone, PHONE_ERROR_AR, PHONE_ERROR_EN } from "@/lib/partner-contact";
+import { PhoneInput } from "@/components/ui/phone-input";
+
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftToLine,
@@ -555,7 +558,12 @@ export function CyberWeelAiAssistant() {
     setLeadError("");
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") || "").trim();
-    const phone = String(form.get("phone") || "").trim();
+    const parsedPhone = validatePhone(form.get("phone"));
+    if (!parsedPhone.ok) {
+      setLeadError(arabicSite ? PHONE_ERROR_AR : PHONE_ERROR_EN);
+      return;
+    }
+    const phone = parsedPhone.phone || "";
     if (!email && !phone) {
       setLeadError(arabicSite ? "أدخل البريد الإلكتروني أو رقم الهاتف." : "Enter an email address or phone number.");
       return;
@@ -580,7 +588,13 @@ export function CyberWeelAiAssistant() {
         }),
       });
       const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || "LEAD_SAVE_FAILED");
+      if (!response.ok) {
+        if (payload.error === "INVALID_PHONE") {
+          setLeadError(arabicSite ? PHONE_ERROR_AR : PHONE_ERROR_EN);
+          return;
+        }
+        throw new Error(payload.error || "LEAD_SAVE_FAILED");
+      }
       setChat((current) => ({ ...current, leadSubmitted: true }));
       setLeadOpen(false);
     } catch {
@@ -728,7 +742,7 @@ export function CyberWeelAiAssistant() {
                 <input name="name" required maxLength={120} placeholder={handoffUi.nameLabel} className="w-full rounded-xl border border-[#D8D2C4] bg-[#FCFAF6] px-3 py-2.5 text-sm outline-none focus:border-[#B89A5A]" />
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input name="email" type="email" maxLength={254} placeholder={handoffUi.emailLabel} dir="ltr" className="w-full rounded-xl border border-[#D8D2C4] bg-[#FCFAF6] px-3 py-2.5 text-sm outline-none focus:border-[#B89A5A]" />
-                  <input name="phone" maxLength={40} placeholder={handoffUi.phoneLabel} dir="ltr" className="w-full rounded-xl border border-[#D8D2C4] bg-[#FCFAF6] px-3 py-2.5 text-sm outline-none focus:border-[#B89A5A]" />
+                  <PhoneInput arabic={arabicSite} name="phone" maxLength={40} placeholder={handoffUi.phoneLabel} dir="ltr" className="w-full rounded-xl border border-[#D8D2C4] bg-[#FCFAF6] px-3 py-2.5 text-sm outline-none focus:border-[#B89A5A]" />
                 </div>
                 <input name="company" maxLength={160} placeholder={handoffUi.companyLabel} className="w-full rounded-xl border border-[#D8D2C4] bg-[#FCFAF6] px-3 py-2.5 text-sm outline-none focus:border-[#B89A5A]" />
                 <label className="grid gap-1.5 text-xs font-bold text-slate-600">

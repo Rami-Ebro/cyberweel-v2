@@ -1,5 +1,7 @@
 "use client";
 
+import { validatePhone, PHONE_ERROR_AR, PHONE_ERROR_EN } from "@/lib/partner-contact";
+
 import { useEffect, useRef, useState, type FormEvent, type InvalidEvent } from "react";
 import { toast } from "sonner";
 import { CheckCircle2, Paperclip, Send, Share2, X } from "lucide-react";
@@ -102,7 +104,7 @@ export function MailtoForm({
     const email = String(data.get("email") ?? "").trim();
     const phone = String(data.get("phone") ?? "").trim();
     const emailUsable = !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-    const phoneUsable = !phone || phone.replace(/\D/g, "").length >= 8;
+    const phoneUsable = validatePhone(phone).ok;
 
     if ((!email && !phone) || !emailUsable || !phoneUsable) {
       if (identityCheckTimerRef.current) clearTimeout(identityCheckTimerRef.current);
@@ -231,6 +233,13 @@ export function MailtoForm({
 
     setSubmitting(true);
     const data = new FormData(form);
+    const parsedPhone = validatePhone(data.get("phone"));
+    if (!parsedPhone.ok) {
+      toast.error(isArabic ? PHONE_ERROR_AR : PHONE_ERROR_EN);
+      setSubmitting(false);
+      return;
+    }
+    if (data.has("phone")) data.set("phone", parsedPhone.phone || "");
 
     if (!(await verifyReferralIdentityBeforeSubmit(data))) {
       setSubmitting(false);
@@ -264,6 +273,10 @@ export function MailtoForm({
         | null;
 
       if (!response.ok || !result?.ok) {
+        if (result?.error === "INVALID_PHONE") {
+          toast.error(isArabic ? PHONE_ERROR_AR : PHONE_ERROR_EN);
+          return;
+        }
         throw new Error(result?.error || "SEND_FAILED");
       }
 
@@ -357,12 +370,15 @@ export function MailtoForm({
                   <input
                     id={field.name}
                     name={field.name}
-                    type={field.type ?? "text"}
+                    type={field.name === "phone" ? "tel" : field.type ?? "text"}
                     required={field.required}
                     placeholder={field.placeholder}
                     onInvalid={handleInvalid}
                     onInput={(event) => {
                       clearValidationMessage(event.currentTarget);
+                      if (field.name === "phone" && !validatePhone(event.currentTarget.value, { required: field.required }).ok) {
+                        event.currentTarget.setCustomValidity(isArabic ? PHONE_ERROR_AR : PHONE_ERROR_EN);
+                      }
                       if (field.name === "email" || field.name === "phone") {
                         scheduleReferralIdentityCheck(event.currentTarget.form, field.name);
                       }
