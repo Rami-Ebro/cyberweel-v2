@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmDashboardAction } from "@/lib/dashboard-confirmation";
+
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { deleteSmartLink } from "./actions";
@@ -15,7 +17,7 @@ export function DeleteSmartLinkButton({
     <form
       action={deleteSmartLink}
       onSubmit={(event) => {
-        const confirmed = window.confirm(
+        const confirmed = confirmDashboardAction(
           `هل أنت متأكد من حذف الرابط «${title}»؟\n\nسيُحذف الرابط وجميع سجلات زياراته نهائيًا، ولا يمكن التراجع عن ذلك.`,
         );
 

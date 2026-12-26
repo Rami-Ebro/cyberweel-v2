@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmDashboardAction } from "@/lib/dashboard-confirmation";
+
 import { PhoneInput } from "@/components/ui/phone-input";
 
 import Link from "next/link";
@@ -796,7 +798,7 @@ export default function AdminPartnersPage() {
                   <Field label="ملاحظات داخلية — لا تظهر للعميل" wide>
                     <textarea name="notes" rows={3} className="field" />
                   </Field>
-                  <div className="rounded-xl bg-[#F7F3EB] p-4 md:col-span-2">
+                  <div data-project-legacy-partner-section className="rounded-xl bg-[#F7F3EB] p-4 md:col-span-2">
                     <p className="font-black">بيانات شركاء التنفيذ</p>
                     <p className="mt-1 text-sm text-slate-500">عند اختيار عدة شركاء تُنشأ لكل شريك نسخة مستقلة من المهام والتسليمات والمستحق الأولي.</p>
                   </div>
@@ -836,23 +838,23 @@ export default function AdminPartnersPage() {
                 <div className="mt-6 grid gap-4">
                   {projects.length ? (
                     projects.map((project) => (
-                      <article key={project.id} className="rounded-2xl border border-[#D8D2C4] p-5">
+                      <article key={project.id} data-project-card-id={project.id} className="rounded-2xl border border-[#D8D2C4] p-5">
                         <div className="flex flex-col justify-between gap-4 lg:flex-row">
                           <div>
-                            <h3 className="text-lg font-black">{project.title}</h3>
+                            <h3 data-no-dashboard-translate className="text-lg font-black">{project.title}</h3>
                             <p className="mt-1 text-sm text-slate-500">
                               العميل: {project.clientName} · {project.clientEmail}
                             </p>
                             <p className="mt-1 text-sm text-slate-500">
                               السفير: {project.ambassador ? <>{project.ambassador.name} · {project.ambassador.email}</> : "غير مرتبط بسفير"}
                             </p>
-                            <p className="mt-1 text-sm text-slate-500">
+                            <p data-project-partner-summary className="mt-1 text-sm text-slate-500">
                               {project.partners.length
                                 ? <>الشركاء: {project.partners.map((partner) => partner.name).join("، ")}</>
                                 : "الشركاء: غير مسند"}
                             </p>
                             {project.description && <p className="mt-3">{project.description}</p>}
-                            <details className="mt-4 rounded-xl border border-[#D8D2C4] bg-[#F7F3EB] open:p-4">
+                            <details data-project-edit className="mt-4 rounded-xl border border-[#D8D2C4] bg-[#F7F3EB] open:p-4">
                               <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-4 py-2 text-sm font-black text-[#9A7D43]">
                                 <Pencil className="h-4 w-4" />
                                 تعديل المشروع هنا
@@ -1057,7 +1059,7 @@ function ApplicationCard({
       setDecisionMessage({ ok: false, message: "اكتب سبب الرفض في ملاحظات الإدارة أولًا." });
       return;
     }
-    if (!window.confirm("هل أنت متأكد من رفض طلب الشريك؟ لن يتم إنشاء حساب لهذا الطلب.")) return;
+    if (!confirmDashboardAction("هل أنت متأكد من رفض طلب الشريك؟ لن يتم إنشاء حساب لهذا الطلب.")) return;
     setDecisionMessage(null);
     setPendingAction("REJECTED");
     try {
@@ -1220,7 +1222,7 @@ function PartnerMultiSelect({
 function ProjectFact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-xl bg-[#F7F3EB] p-3">
-      <p className="text-xs font-bold text-slate-500">{label}</p>
+      <p data-project-fact-label={label} className="text-xs font-bold text-slate-500">{label}</p>
       <p className="mt-1 font-black">{value}</p>
     </div>
   );

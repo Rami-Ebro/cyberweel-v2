@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmDashboardAction } from "@/lib/dashboard-confirmation";
+
 import { PhoneInput } from "@/components/ui/phone-input";
 
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -369,7 +371,7 @@ function ReferralEditor({ referral, busy, collapsed, onCollapse, onExpand, onSav
     try {
       let response = await fetch("/api/admin/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, referralId: referral.id, sendInvite }) });
       let data = await response.json();
-      if (data.error === "PHONE_MATCH_REQUIRES_CONFIRMATION" && window.confirm("رقم الهاتف مستخدم في حساب آخر. هل تريد المتابعة وربط التحويل بالبريد؟")) {
+      if (data.error === "PHONE_MATCH_REQUIRES_CONFIRMATION" && confirmDashboardAction("رقم الهاتف مستخدم في حساب آخر. هل تريد المتابعة وربط التحويل بالبريد؟")) {
         response = await fetch("/api/admin/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...payload, referralId: referral.id, sendInvite, confirmPhoneDuplicate: true }) });
         data = await response.json();
       }

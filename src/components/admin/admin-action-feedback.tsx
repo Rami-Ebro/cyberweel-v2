@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
+import { fieldValidationMessage } from "@/lib/form-validation-i18n";
+import { translateDashboardText } from "@/lib/dashboard-i18n";
 
 type ActionTarget = {
   form: HTMLFormElement | null;
@@ -8,7 +10,7 @@ type ActionTarget = {
   at: number;
 };
 
-const ERROR_PATTERN = /^(?:⚠\s*)?(?:تعذر|فشل|خطأ|غير صالح|غير صحيحة|غير موجود|غير مدعوم|مفقود|يجب|لا يمكن|لم يُحفظ|لم يتم|رُفض|رفض|انتهت مهلة|سبق اتخاذ قرار|يوجد حساب|المشروع مطلوب|اسم المشروع مطلوب|حالة .* غير صالحة|نسبة .* يجب|رمز العملة غير صالح|موعد .* غير صالح|الرابط غير صالح)/i;
+const ERROR_PATTERN = /^(?:⚠\s*)?(?:تعذر|فشل|خطأ|غير صالح|غير صحيحة|غير موجود|غير مدعوم|مفقود|يجب|لا يمكن|لم يُحفظ|لم يتم|رُفض|رفض|انتهت مهلة|سبق اتخاذ قرار|يوجد حساب|المشروع مطلوب|اسم المشروع مطلوب|حالة .* غير صالحة|نسبة .* يجب|رمز العملة غير صالح|موعد .* غير صالح|الرابط غير صالح|Unable|Failed|Error|Invalid|Please (?:enter|select|complete|check)|Cannot|Could not|Must|This field)/i;
 
 const FIELD_HINTS: Array<{ pattern: RegExp; names: string[] }> = [
   { pattern: /(رابط|URL|وصلة)/i, names: ["links", "url", "portfolioUrl", "files"] },
@@ -110,6 +112,8 @@ function insertFeedback(target: ActionTarget, message: string, source?: HTMLElem
 }
 
 function nativeValidationMessage(field: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) {
+  const arabic = document.documentElement.lang !== "en";
+  if (!arabic) return fieldValidationMessage(field.validity, field, false) || translateDashboardText(field.validationMessage, "en") || "Check this field before continuing.";
   if (field.validity.valueMissing) return "هذا الحقل مطلوب قبل المتابعة.";
   if (field.validity.typeMismatch) return "القيمة المدخلة ليست بالصيغة الصحيحة.";
   if (field.validity.rangeUnderflow) return `القيمة يجب ألا تقل عن ${field.getAttribute("min") || "الحد الأدنى"}.`;

@@ -8,6 +8,8 @@ import { useRouter } from "next/navigation";
 import { BriefcaseBusiness, FileImage, Megaphone, ShieldCheck, X } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { dashboardErrorMessage } from "@/lib/dashboard-labels";
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+import { translateProfileLocation } from "@/lib/dashboard-i18n";
 
 type Role = "PARTNER" | "AMBASSADOR";
 type Profile = Record<string, string | number | null>;
@@ -67,6 +69,7 @@ function parseSavedPayoutDetails(saved: unknown) {
 
 export default function CompleteProfilePage() {
   const router = useRouter();
+  const { lang } = useDashboardI18n();
   const [role, setRole] = useState<Role | null>(null);
   const [profile, setProfile] = useState<Profile>({});
   const [accountEmail, setAccountEmail] = useState("");
@@ -253,8 +256,8 @@ export default function CompleteProfilePage() {
               <div className="grid gap-3 rounded-2xl border border-slate-200 bg-[#fcfbf8] p-4 sm:col-span-2">
                 <div><p className="text-sm font-black">العنوان</p><p className="mt-1 text-xs font-medium leading-6 text-slate-500">الدولة — المدينة/المنطقة. نحتاج المنطقة الجغرافية ونطاق العمل فقط، وليس العنوان التفصيلي.</p></div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="grid gap-2 text-sm font-black">الدولة<select required value={country} onChange={(event) => { setCountry(event.target.value); setCity(""); }} className="rounded-xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10"><option value="" disabled>اختر الدولة</option>{Object.keys(ambassadorLocations).map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
-                  <label className="grid gap-2 text-sm font-black">المدينة / المنطقة<select required disabled={!country} value={city} onChange={(event) => setCity(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10 disabled:bg-slate-100 disabled:text-slate-400"><option value="" disabled>{country ? "اختر المدينة أو المنطقة" : "اختر الدولة أولًا"}</option>{cityOptions.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+                  <label className="grid gap-2 text-sm font-black">الدولة<select required value={country} onChange={(event) => { setCountry(event.target.value); setCity(""); }} className="rounded-xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10"><option value="" disabled>اختر الدولة</option>{Object.keys(ambassadorLocations).map((item) => <option data-no-dashboard-translate key={item} value={item}>{translateProfileLocation(item, lang)}</option>)}</select></label>
+                  <label className="grid gap-2 text-sm font-black">المدينة / المنطقة<select required disabled={!country} value={city} onChange={(event) => setCity(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10 disabled:bg-slate-100 disabled:text-slate-400"><option value="" disabled>{country ? "اختر المدينة أو المنطقة" : "اختر الدولة أولًا"}</option>{cityOptions.map((item) => <option data-no-dashboard-translate key={item} value={item}>{translateProfileLocation(item, lang)}</option>)}</select></label>
                 </div>
                 <input type="hidden" name="country" value={locationValue} />
               </div>
@@ -281,7 +284,7 @@ export default function CompleteProfilePage() {
                 {!qrFile && existingQrUrl && <p className="mt-3 text-xs font-bold text-emerald-700">يوجد QR محفوظ حاليًا، وسيبقى ما لم ترفع صورة جديدة.</p>}
               </div>}
             </> : <>
-              <label className="grid gap-2 text-sm font-black">المستوى التعليمي / الشهادة<select required name="educationLevel" value={educationLevel} onChange={(event) => setEducationLevel(event.target.value)} className="rounded-xl border border-slate-200 px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10"><option value="" disabled>اختر المستوى التعليمي</option>{educationLevels.map((level) => <option key={level}>{level}</option>)}<option>أخرى</option></select></label>
+              <label className="grid gap-2 text-sm font-black">المستوى التعليمي / الشهادة<select required name="educationLevel" value={educationLevel} onChange={(event) => setEducationLevel(event.target.value)} className="rounded-xl border border-slate-200 px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10"><option value="" disabled>اختر المستوى التعليمي</option>{educationLevels.map((level) => <option key={level} value={level}>{level}</option>)}<option value="أخرى">أخرى</option></select></label>
               {educationLevel === "أخرى" && <label className="grid gap-2 text-sm font-black">المستوى التعليمي أو الشهادة<input required name="educationLevelOther" maxLength={120} defaultValue={profile.educationLevel && !educationLevels.includes(String(profile.educationLevel)) ? profile.educationLevel : ""} className="rounded-xl border border-slate-200 px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10" /></label>}
               <label className="grid gap-2 text-sm font-black">التخصص <span className="font-normal text-slate-400">إن وجد</span><input name="educationSpecialty" maxLength={160} defaultValue={profile.educationSpecialty || ""} className="rounded-xl border border-slate-200 px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10" /></label>
               <label className="grid gap-2 text-sm font-black">التخصص المهني / مجال العمل<input required name="specialty" maxLength={1000} defaultValue={profile.specialty || ""} className="rounded-xl border border-slate-200 px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10" /></label>

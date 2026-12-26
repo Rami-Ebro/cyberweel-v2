@@ -3,6 +3,8 @@
 import { createContext, useContext, useCallback, useEffect, useState } from "react";
 import type { Lang } from "@/lib/site-data";
 import { CONTENT } from "@/lib/site-data";
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+import { writeLanguagePreference } from "@/lib/browser-storage";
 
 type I18nValue = {
   lang: Lang;
@@ -28,13 +30,14 @@ const STORAGE_KEY = "cyberweel-lang";
 const LANGUAGE_EVENT = "cyberweel:language-change";
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Lang>("ar");
+  const { lang: initialLang } = useDashboardI18n();
+  const [lang, setLangState] = useState<Lang>(initialLang);
 
   useEffect(() => {
     try {
       const stored = localStorage.getItem(STORAGE_KEY) as Lang | null;
       if (stored === "ar" || stored === "en") {
-        void Promise.resolve().then(() => setLangState(stored));
+        void Promise.resolve().then(() => { setLangState(stored); writeLanguagePreference(stored); });
       }
     } catch {
       // Keep the deterministic Arabic first render when storage is unavailable.
@@ -52,11 +55,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   const setLang = useCallback((l: Lang) => {
     setLangState(l);
-    try {
-      localStorage.setItem(STORAGE_KEY, l);
-    } catch {
-      // ignore
-    }
+    writeLanguagePreference(l);
     window.dispatchEvent(new CustomEvent(LANGUAGE_EVENT, { detail: { lang: l } }));
   }, []);
 

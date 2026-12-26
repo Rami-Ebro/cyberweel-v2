@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+
 import { FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ReceiptText, RefreshCw, X } from "lucide-react";
 import { AdminShell } from "@/components/admin/admin-shell";
@@ -42,6 +44,7 @@ const statusLabels: Record<string, string> = {
 };
 
 export default function AdminInvoicesPage() {
+  const { lang } = useDashboardI18n();
   const [clients, setClients] = useState<Client[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [nextNumber, setNextNumber] = useState("");
@@ -239,7 +242,7 @@ export default function AdminInvoicesPage() {
                   <td className="p-2.5 whitespace-nowrap"><DateText value={invoice.createdAt} /></td>
                   <td className="p-2.5 truncate" title={invoice.project.client.name || invoice.project.client.email}>{invoice.project.client.name || invoice.project.client.email}</td>
                   <td className="p-2.5 truncate" title={invoice.project.title}>{invoice.project.title}</td>
-                  <td className="p-2.5 whitespace-nowrap font-black">{invoice.amount.toLocaleString("ar")} {invoice.currency}</td>
+                  <td className="p-2.5 whitespace-nowrap font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}</td>
                   <td className="p-2.5"><div className="flex flex-wrap items-center gap-1.5"><span className={`whitespace-nowrap rounded-full px-2.5 py-1 font-black ${invoice.status === "PAID" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200" : "bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:text-rose-200"}`}>{statusLabels[invoice.status] || dashboardLabel(invoice.status, "حالة غير معروفة")}</span>{invoice.status !== "PAID" && invoice.status !== "CANCELLED" && <button type="button" onClick={() => { setError(""); setMessage(""); setPaymentInvoice(invoice); }} disabled={saving} className="whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-black text-emerald-800 disabled:opacity-40 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">تسجيل مدفوعة</button>}</div></td>
                   <td className="p-2.5 whitespace-nowrap"><DateText value={invoice.dueAt} /></td>
                   <td className="p-2.5 whitespace-nowrap"><DateText value={invoice.paidAt} /></td>
@@ -256,7 +259,7 @@ export default function AdminInvoicesPage() {
                 <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                   <div><dt className="text-xs font-bold text-slate-500">العميل</dt><dd className="mt-1 break-words font-black">{invoice.project.client.name || invoice.project.client.email}</dd></div>
                   <div><dt className="text-xs font-bold text-slate-500">المشروع</dt><dd className="mt-1 break-words font-black">{invoice.project.title}</dd></div>
-                  <div><dt className="text-xs font-bold text-slate-500">المبلغ</dt><dd className="mt-1 font-black">{invoice.amount.toLocaleString("ar")} {invoice.currency}</dd></div>
+                  <div><dt className="text-xs font-bold text-slate-500">المبلغ</dt><dd className="mt-1 font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}</dd></div>
                   <div><dt className="text-xs font-bold text-slate-500">الاستحقاق</dt><dd className="mt-1 font-bold"><DateText value={invoice.dueAt} /></dd></div>
                   <div><dt className="text-xs font-bold text-slate-500">الدفع</dt><dd className="mt-1 font-bold"><DateText value={invoice.paidAt} /></dd></div>
                 </dl>
@@ -284,7 +287,7 @@ export default function AdminInvoicesPage() {
               <div className="mt-5 rounded-xl bg-[#F7F3EB] p-4 dark:bg-slate-800">
                 <p className="font-black" dir="ltr">{paymentInvoice.number}</p>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{paymentInvoice.project.client.name || paymentInvoice.project.client.email} — {paymentInvoice.project.title}</p>
-                <p className="mt-2 font-black">{paymentInvoice.amount.toLocaleString("ar")} {paymentInvoice.currency}</p>
+                <p className="mt-2 font-black">{paymentInvoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {paymentInvoice.currency}</p>
               </div>
 
               <form onSubmit={(event) => void markPaid(event, paymentInvoice)} className="mt-5 grid gap-4 sm:grid-cols-2">

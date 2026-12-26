@@ -1,5 +1,8 @@
 "use client";
 
+import { confirmDashboardAction } from "@/lib/dashboard-confirmation";
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+
 import { PhoneInput } from "@/components/ui/phone-input";
 
 import Link from "next/link";
@@ -40,6 +43,7 @@ const invoiceStatuses = [["DRAFT", "مسودة"], ["DUE", "مستحقة"], ["OVE
 const submissionStatuses = [["RECEIVED", "تم الاستلام"], ["REVIEWED", "تمت المراجعة"], ["APPROVED", "معتمد"], ["NEEDS_MORE_INFO", "يحتاج استكمالًا"], ["ARCHIVED", "مؤرشف"]] as const;
 
 export function AdminClientEditor({ initialSection = "overview", onPreview }: { initialSection?: Section; onPreview: (notice?: string) => void }) {
+  const { lang } = useDashboardI18n();
   const params = useParams<{ clientId: string }>();
   const router = useRouter();
   const [client, setClient] = useState<Client | null>(null);
@@ -319,7 +323,7 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
       });
       const result = await response.json().catch(() => null);
       if (result?.error === "PHONE_MATCH_REQUIRES_CONFIRMATION" && !confirmPhoneDuplicate) {
-        if (window.confirm("رقم الهاتف مستخدم في حساب آخر. هل تريد حفظه رغم ذلك؟")) await submitClientAccount(form, true);
+        if (confirmDashboardAction("رقم الهاتف مستخدم في حساب آخر. هل تريد حفظه رغم ذلك؟")) await submitClientAccount(form, true);
         return;
       }
       if (!response.ok) return setNotice(dashboardErrorMessage(result?.error, "تعذر حفظ بيانات العميل"));
@@ -495,7 +499,7 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
 
               {selectedProject && <details className="rounded-2xl border border-[#D8D2C4] bg-white shadow-sm"><summary className="cursor-pointer list-none p-6"><div className="flex items-center justify-between gap-3"><div><h2 className="text-xl font-black">ملخص اتفاق المشروع</h2><p className="mt-1 text-sm text-slate-500">{selectedProject.title} — للعرض فقط</p></div><ChevronDown className="h-5 w-5" /></div></summary><div className="grid gap-4 border-t border-[#D8D2C4] p-6 text-sm"><ReadOnly label="نطاق المشروع" value={selectedProject.agreementDetails || selectedProject.description} /><ReadOnly label={`الخطة المالية — ${selectedProject.currency}`} value={selectedProject.financialPlan} /><ReadOnly label="المراحل" value={selectedProject.stages} /><ReadOnly label="الملاحظات الداخلية" value={selectedProject.notes} />{!!selectedProject.links?.length && <div><p className="font-black">روابط المشروع</p><div className="mt-2 grid gap-1">{selectedProject.links.map((link) => <a key={link} href={link} target="_blank" rel="noreferrer" className="text-[#9A7D43] underline">{link}</a>)}</div></div>}<p className="text-xs text-slate-500">لتعديل هذه البيانات انتقل إلى صفحة المشاريع.</p></div></details>}
 
-              <section><h2 className="text-xl font-black">سجل الفواتير</h2><div className="mt-4"><ListEmpty empty={!selectedInvoices.length} text="لا توجد فواتير لهذا المشروع.">{selectedInvoices.map((invoice) => <div key={invoice.id} className="rounded-2xl border border-[#D8D2C4] bg-white p-5 shadow-sm"><div className="flex flex-wrap justify-between gap-3"><div className="flex items-center gap-2"><strong>{invoice.number}</strong><span className="rounded-full bg-[#F7F3EB] px-3 py-1 text-xs font-bold text-[#9A7D43]">{invoice.type === "RETURN" ? "مرتجع" : "فاتورة"}</span></div><span>{invoice.amount.toLocaleString("ar")} {invoice.currency}</span></div><p className="mt-2 text-sm text-slate-500">{dashboardLabel(invoice.status, "حالة غير معروفة")} — <DateText value={invoice.dueAt} fallback="دون تاريخ استحقاق" /></p>{invoice.status !== "PAID" && <Link href="/admin/invoices" className="mt-3 inline-flex rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-black text-emerald-800">فتح صفحة الفواتير لتسجيل الدفع</Link>}</div>)}</ListEmpty></div></section>
+              <section><h2 className="text-xl font-black">سجل الفواتير</h2><div className="mt-4"><ListEmpty empty={!selectedInvoices.length} text="لا توجد فواتير لهذا المشروع.">{selectedInvoices.map((invoice) => <div key={invoice.id} className="rounded-2xl border border-[#D8D2C4] bg-white p-5 shadow-sm"><div className="flex flex-wrap justify-between gap-3"><div className="flex items-center gap-2"><strong>{invoice.number}</strong><span className="rounded-full bg-[#F7F3EB] px-3 py-1 text-xs font-bold text-[#9A7D43]">{invoice.type === "RETURN" ? "مرتجع" : "فاتورة"}</span></div><span>{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}</span></div><p className="mt-2 text-sm text-slate-500">{dashboardLabel(invoice.status, "حالة غير معروفة")} — <DateText value={invoice.dueAt} fallback="دون تاريخ استحقاق" /></p>{invoice.status !== "PAID" && <Link href="/admin/invoices" className="mt-3 inline-flex rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-black text-emerald-800">فتح صفحة الفواتير لتسجيل الدفع</Link>}</div>)}</ListEmpty></div></section>
 
               <section className="rounded-2xl border border-[#D8D2C4] bg-white shadow-sm">
                 <button onClick={() => setInvoiceFormOpen((value) => !value)} className="flex w-full items-center justify-between gap-3 p-6 text-right">

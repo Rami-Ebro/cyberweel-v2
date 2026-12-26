@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -105,11 +107,11 @@ const paymentStatusClass: Record<PartnerProject["paymentStatus"], string> = {
   CANCELLED: "bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:text-rose-200",
 };
 
-function money(amount: string | number, currency: string) {
+function moneyForLang(amount: string | number, currency: string, lang: "ar" | "en") {
   const value = Number(amount);
   if (!Number.isFinite(value)) return "—";
   try {
-    return new Intl.NumberFormat("ar", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
+    return new Intl.NumberFormat(lang === "en" ? "en-US" : "ar", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
   } catch {
     return `${value.toFixed(2)} ${currency}`;
   }
@@ -146,6 +148,8 @@ function DashboardWordmark() {
 }
 
 export default function PartnerDashboardPage() {
+  const { lang } = useDashboardI18n();
+  const money = (amount: string | number, currency: string) => moneyForLang(amount, currency, lang);
   const router = useRouter();
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
@@ -398,8 +402,8 @@ export default function PartnerDashboardPage() {
               <div><p className="text-xs font-black tracking-[0.14em] text-[#9f7d3d]">{data.isAdminPreview ? "معاينة الإدارة · للقراءة فقط" : "لوحة شريك التنفيذ"}</p><h1 className="mt-1 text-lg font-black sm:text-2xl">مرحبًا، {data.partner.name}</h1></div>
             </div>
             <div className="flex items-center gap-2">
-              <button aria-label="تبديل المظهر" onClick={toggleDarkMode} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm dark:border-slate-700 dark:bg-slate-900">{darkMode ? <Sun size={20} /> : <Moon size={20} />}</button>
-              <button type="button" onClick={logout} disabled={loggingOut} className="hidden items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 font-black text-white hover:bg-rose-700 disabled:opacity-60 sm:flex"><LogOut size={18} />{data.isAdminPreview ? "العودة للإدارة" : loggingOut ? "جارٍ الخروج" : "تسجيل الخروج"}</button>
+              <button data-dashboard-theme-toggle aria-label="تبديل المظهر" onClick={toggleDarkMode} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm dark:border-slate-700 dark:bg-slate-900">{darkMode ? <Sun size={20} /> : <Moon size={20} />}</button>
+              <button data-dashboard-logout type="button" onClick={logout} disabled={loggingOut} className="hidden items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 font-black text-white hover:bg-rose-700 disabled:opacity-60 sm:flex"><LogOut size={18} />{data.isAdminPreview ? "العودة للإدارة" : loggingOut ? "جارٍ الخروج" : "تسجيل الخروج"}</button>
             </div>
           </div>
         </header>

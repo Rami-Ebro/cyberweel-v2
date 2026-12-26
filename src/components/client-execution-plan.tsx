@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+
 import type { ReactNode } from "react";
 import { ChevronDown, ClipboardList } from "lucide-react";
 import { DateText } from "@/components/ui/date-text";
@@ -43,6 +45,7 @@ const projectStatusLabel: Record<string, string> = {
 };
 
 export function ClientExecutionPlan({ stages }: { stages: ClientProjectStage[] }) {
+  const { lang } = useDashboardI18n();
   if (!stages.length) return null;
 
   const currentIndex = stages.findIndex((stage) => !["COMPLETED", "CANCELLED"].includes(stage.status));
@@ -98,7 +101,7 @@ export function ClientExecutionPlan({ stages }: { stages: ClientProjectStage[] }
             <div className="flex items-center justify-between gap-3"><strong>التقدم المالي</strong><span className="text-3xl font-black text-[#9A7D43]">{financialProgress}%</span></div>
             <div className="mt-3 h-3 overflow-hidden rounded-full bg-[#F7F3EB]"><div className="h-full bg-[#B89A5A]" style={{ width: `${financialProgress}%` }} /></div>
             <p className="mt-2 text-xs font-bold text-slate-500">يعكس نسبة المبالغ المدفوعة من إجمالي الخطة المالية.</p>
-            <p className="mt-3 text-sm font-bold text-slate-600">المدفوع {paidAmount.toLocaleString("ar")} من {plannedTotal.toLocaleString("ar")} {stages[0]?.currency}</p>
+            <p className="mt-3 text-sm font-bold text-slate-600">المدفوع {paidAmount.toLocaleString(lang === "en" ? "en-US" : "ar")} من {plannedTotal.toLocaleString(lang === "en" ? "en-US" : "ar")} {stages[0]?.currency}</p>
           </div>
         </section>
 
@@ -116,7 +119,7 @@ export function ClientExecutionPlan({ stages }: { stages: ClientProjectStage[] }
                 <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#F7F3EB]"><div className="h-full bg-[#B89A5A]" style={{ width: `${executionProgress}%` }} /></div>
               </div>
               <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                <PlanFact label="المبلغ" value={`${stage.amount.toLocaleString("ar")} ${stage.currency}`} />
+                <PlanFact label="المبلغ" value={`${stage.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} ${stage.currency}`} />
                 <PlanFact label="حالة الدفع" value={paymentStatusLabel[stage.paymentStatus] || stage.paymentStatus} />
                 <PlanFact label="تاريخ استحقاق الدفع" value={<DateText value={stage.dueAt} fallback="غير محدد" />} />
               </div>

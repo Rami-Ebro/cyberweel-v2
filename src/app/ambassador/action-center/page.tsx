@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { DashboardLanguageButton } from "@/components/dashboard-i18n-provider";
+import { DashboardLanguageButton, useDashboardI18n } from "@/components/dashboard-i18n-provider";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, BadgeDollarSign, CheckCircle2, Copy, MessageCircle, Sparkles, Target, UserPlus, UsersRound } from "lucide-react";
@@ -38,9 +38,9 @@ function daysSince(value: string) {
 }
 
 /** Formats a reward amount without ever combining different currencies. */
-function money(amount: number, currency: string) {
+function moneyForLang(amount: number, currency: string, lang: "ar" | "en") {
   try {
-    return new Intl.NumberFormat("ar", {
+    return new Intl.NumberFormat(lang === "en" ? "en-US" : "ar", {
       style: "currency",
       currency,
       maximumFractionDigits: 2,
@@ -52,6 +52,8 @@ function money(amount: number, currency: string) {
 
 /** Renders the data-driven Ambassador Workspace action center for one ambassador context. */
 function AmbassadorActionCenterContent({ previewId }: { previewId: string | null }) {
+  const { lang } = useDashboardI18n();
+  const money = (amount: number, currency: string) => moneyForLang(amount, currency, lang);
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);

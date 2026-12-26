@@ -8,11 +8,11 @@ type Props = ComponentProps<"input"> & { arabic?: boolean; previousValue?: strin
 /** Reject invalid input on the client without silently stripping letters.
  * Permit the existing value in edit forms; the server independently checks
  * the trusted persisted value. */
-export function PhoneInput({ arabic = true, previousValue, defaultValue, required, onInput, onInvalid, ...props }: Props) {
+export function PhoneInput({ arabic, previousValue, defaultValue, required, onInput, onInvalid, ...props }: Props) {
   const previous = previousValue ?? (typeof defaultValue === "string" ? defaultValue : undefined);
   function check(input: HTMLInputElement) {
     const result = validatePhone(input.value, { required, previous });
-    input.setCustomValidity(result.ok ? "" : arabic ? PHONE_ERROR_AR : PHONE_ERROR_EN);
+    input.setCustomValidity(result.ok ? "" : (arabic ?? document.documentElement.lang !== "en") ? PHONE_ERROR_AR : PHONE_ERROR_EN);
   }
   return <input
     {...props}

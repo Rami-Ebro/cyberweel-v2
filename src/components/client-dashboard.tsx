@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BarChart3, Bell, BriefcaseBusiness, FileText, Home, LogOut, Mail, Pencil, ReceiptText, RefreshCw, Send, UserCog } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
-import { DashboardLanguageButton } from "@/components/dashboard-i18n-provider";
+import { DashboardLanguageButton, useDashboardI18n } from "@/components/dashboard-i18n-provider";
 import { DateText } from "@/components/ui/date-text";
 import { ClientSubmissionPanel, type ClientSubmissionView } from "@/components/client-submission-panel";
 import { ClientExecutionPlan, type ClientProjectStage } from "@/components/client-execution-plan";
@@ -46,6 +46,7 @@ export function ClientDashboard({
   initialNotice?: string;
   onManage?: (section: "projects" | "files" | "invoices" | "account") => void;
 }) {
+  const { lang } = useDashboardI18n();
   const router = useRouter();
   const isAdminMirror = Boolean(adminClientId);
   const [section, setSection] = useState<Section>("overview");
@@ -377,7 +378,7 @@ export function ClientDashboard({
                   <td dir="ltr" className="p-3 text-right font-black"><span className="whitespace-nowrap">{invoice.number}</span>{invoice.type === "RETURN" && <span className="mr-2 inline-block rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-black text-rose-700">مرتجع</span>}</td>
                   <td className="p-3 whitespace-nowrap"><DateText value={invoice.createdAt} /></td>
                   <td className="p-3 truncate" title={invoice.projectTitle}>{invoice.projectTitle}</td>
-                  <td className="p-3 whitespace-nowrap font-black">{invoice.amount.toLocaleString("ar")} {invoice.currency}</td>
+                  <td className="p-3 whitespace-nowrap font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}</td>
                   <td className="p-3"><span className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-black ${invoice.status === "PAID" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>{invoiceLabel[invoice.status] || dashboardLabel(invoice.status, "حالة غير معروفة")}</span></td>
                   <td className="p-3 whitespace-nowrap"><DateText value={invoice.dueAt} /></td>
                   <td className="p-3 whitespace-nowrap"><DateText value={invoice.paidAt} /></td>

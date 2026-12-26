@@ -1,3 +1,4 @@
+import { requestLanguage } from "@/lib/request-language";
 import { Activity, ChevronDown, Link2, MousePointerClick, Power } from "lucide-react";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { Badge } from "@/components/ui/badge";
@@ -21,10 +22,9 @@ import { CreateSmartLinkForm, EditDestinationForm } from "./smart-link-forms";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
-  title: "إدارة الروابط الذكية",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata() {
+  return { title: (await requestLanguage()) === "en" ? "Smart Link Management" : "إدارة الروابط الذكية", robots: { index: false, follow: false } };
+}
 
 export default async function SmartLinksAdminPage() {
   await requireAdminPermission("smart_links");

@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+
 import { FormEvent, Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { BadgeDollarSign, RefreshCw, Search } from "lucide-react";
 import { AdminShell } from "@/components/admin/admin-shell";
@@ -93,8 +95,8 @@ const statusStyles: Record<RewardStatus, string> = {
   CANCELLED: "bg-rose-100 text-rose-800",
 };
 
-function amount(value: string | number, currency: string) {
-  return `${Number(value).toLocaleString("ar", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
+function amountForLang(value: string | number, currency: string, lang: "ar" | "en") {
+  return `${Number(value).toLocaleString(lang === "en" ? "en-US" : "ar", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
 }
 
 function normalizeDigits(value: string) {
@@ -146,6 +148,8 @@ function paymentProof(value: string | null): PaymentProof | null {
 }
 
 export default function AdminRewardsPage() {
+  const { lang } = useDashboardI18n();
+  const amount = (value: string | number, currency: string) => amountForLang(value, currency, lang);
   const [rewards, setRewards] = useState<Reward[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [adminAmbassadors, setAdminAmbassadors] = useState<AdminAmbassador[]>([]);

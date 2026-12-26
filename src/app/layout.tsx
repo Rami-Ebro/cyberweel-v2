@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { requestLanguage } from "@/lib/request-language";
 import { Inter, Cormorant_Garamond, Noto_Sans_Arabic, Amiri } from "next/font/google";
 import "./globals.css";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -101,11 +102,12 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const initialLang = await requestLanguage();
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Organization",
@@ -142,7 +144,7 @@ export default function RootLayout({
   };
 
   return (
-    <html lang="ar" dir="rtl" suppressHydrationWarning>
+    <html lang={initialLang} dir={initialLang === "ar" ? "rtl" : "ltr"} suppressHydrationWarning>
       <body
         className={`${inter.variable} ${cormorant.variable} ${notoSansArabic.variable} ${amiri.variable} font-sans antialiased bg-background text-foreground`}
       >
@@ -154,7 +156,7 @@ export default function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteLd) }}
         />
-        <DashboardI18nProvider>{children}</DashboardI18nProvider>
+        <DashboardI18nProvider initialLang={initialLang}>{children}</DashboardI18nProvider>
         <ProjectCreationExperience />
         <Sonner />
         <SpeedInsights />

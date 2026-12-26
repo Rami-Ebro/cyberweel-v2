@@ -246,11 +246,11 @@ const rewardStatusClass: Record<RewardStatus, string> = {
   CANCELLED: "bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:text-rose-200",
 };
 
-function money(amount: string | number, currency: string) {
+function moneyForLang(amount: string | number, currency: string, lang: "ar" | "en") {
   const value = Number(amount);
   if (!Number.isFinite(value)) return "—";
   try {
-    return new Intl.NumberFormat("ar", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
+    return new Intl.NumberFormat(lang === "en" ? "en-US" : "ar", { style: "currency", currency, maximumFractionDigits: 2 }).format(value);
   } catch {
     return `${value.toFixed(2)} ${currency}`;
   }
@@ -271,6 +271,7 @@ function DashboardWordmark() {
 export default function AmbassadorDashboardPage() {
   const router = useRouter();
   const { lang, tr } = useDashboardI18n();
+  const money = (amount: string | number, currency: string) => moneyForLang(amount, currency, lang);
   const [data, setData] = useState<DashboardData | null>(null);
   const [activeSection, setActiveSection] = useState<SectionKey>("overview");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -573,7 +574,7 @@ export default function AmbassadorDashboardPage() {
 
       <main className="min-h-screen lg:mr-[310px]">
         <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-[#f5f1e8]/90 px-4 py-4 backdrop-blur sm:px-7 lg:px-10 dark:border-slate-800 dark:bg-slate-950/90">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 sm:flex-nowrap"><div className="flex min-w-0 flex-1 items-center gap-3"><button type="button" aria-label="فتح القائمة" aria-expanded={menuOpen} aria-controls="ambassador-dashboard-menu" onClick={() => setMenuOpen(true)} className="min-h-11 min-w-11 shrink-0 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm lg:hidden dark:border-slate-700 dark:bg-slate-900"><Menu size={21} /></button><div className="min-w-0"><p className="text-xs font-black tracking-[0.14em] text-[#9f7d3d]">{data.isAdminPreview ? "معاينة الإدارة · للقراءة فقط" : "لوحة سفير CyberWeel"}</p><h1 className="mt-1 break-words text-lg font-black sm:text-2xl">مرحبًا، {data.ambassador.name}</h1></div></div><div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:w-auto"><DashboardLanguageButton className="h-11 px-3" /><button aria-label="تبديل المظهر" onClick={toggleDarkMode} className="min-h-11 min-w-11 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm dark:border-slate-700 dark:bg-slate-900">{darkMode ? <Sun size={20} /> : <Moon size={20} />}</button><button type="button" onClick={logout} disabled={loggingOut} className="hidden items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 font-black text-white hover:bg-rose-700 disabled:opacity-60 sm:flex"><LogOut size={18} />{data.isAdminPreview ? "العودة للإدارة" : loggingOut ? "جارٍ الخروج" : "تسجيل الخروج"}</button></div></div>
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 sm:flex-nowrap"><div className="flex min-w-0 flex-1 items-center gap-3"><button type="button" aria-label="فتح القائمة" aria-expanded={menuOpen} aria-controls="ambassador-dashboard-menu" onClick={() => setMenuOpen(true)} className="min-h-11 min-w-11 shrink-0 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm lg:hidden dark:border-slate-700 dark:bg-slate-900"><Menu size={21} /></button><div className="min-w-0"><p className="text-xs font-black tracking-[0.14em] text-[#9f7d3d]">{data.isAdminPreview ? "معاينة الإدارة · للقراءة فقط" : "لوحة سفير CyberWeel"}</p><h1 className="mt-1 break-words text-lg font-black sm:text-2xl">مرحبًا، {data.ambassador.name}</h1></div></div><div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:w-auto"><DashboardLanguageButton className="h-11 px-3" /><button data-dashboard-theme-toggle aria-label="تبديل المظهر" onClick={toggleDarkMode} className="min-h-11 min-w-11 rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm dark:border-slate-700 dark:bg-slate-900">{darkMode ? <Sun size={20} /> : <Moon size={20} />}</button><button data-dashboard-logout type="button" onClick={logout} disabled={loggingOut} className="hidden items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 font-black text-white hover:bg-rose-700 disabled:opacity-60 sm:flex"><LogOut size={18} />{data.isAdminPreview ? "العودة للإدارة" : loggingOut ? "جارٍ الخروج" : "تسجيل الخروج"}</button></div></div>
         </header>
 
         <div className="mx-auto max-w-7xl space-y-7 p-4 sm:p-7 lg:p-10">

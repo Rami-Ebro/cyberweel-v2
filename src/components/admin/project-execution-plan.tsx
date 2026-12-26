@@ -1,5 +1,7 @@
 "use client";
 
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
+
 import { FormEvent, type ReactNode, useMemo, useState } from "react";
 import { ChevronDown, ClipboardList, Plus } from "lucide-react";
 import { DateInput } from "@/components/ui/date-input";
@@ -157,6 +159,7 @@ function planSyncError(stagesValue: string | null, financialPlan: string | null)
 }
 
 export function ProjectExecutionPlan(props: Props) {
+  const { lang } = useDashboardI18n();
   const [open, setOpen] = useState(false);
   const [stages, setStages] = useState<Stage[]>([]);
   const [loading, setLoading] = useState(false);
@@ -413,7 +416,7 @@ export function ProjectExecutionPlan(props: Props) {
               <div className="flex items-center justify-between gap-3"><strong>التقدم المالي</strong><span className="text-3xl font-black text-[#9A7D43]">{financialPercent}%</span></div>
               <div className="mt-3 h-3 overflow-hidden rounded-full bg-[#F7F3EB]"><div className="h-full bg-[#B89A5A] transition-all" style={{ width: `${financialPercent}%` }} /></div>
               <p className="mt-2 text-xs font-bold text-slate-500">مصدره الفواتير المدفوعة فقط، وليس تغييرًا يدويًا في المرحلة.</p>
-              <p className="mt-3 text-sm font-bold text-slate-600">المدفوع {paidAmount.toLocaleString("ar")} من {totalPlanned.toLocaleString("ar")} {props.currency}</p>
+              <p className="mt-3 text-sm font-bold text-slate-600">المدفوع {paidAmount.toLocaleString(lang === "en" ? "en-US" : "ar")} من {totalPlanned.toLocaleString(lang === "en" ? "en-US" : "ar")} {props.currency}</p>
             </div>
           </div>
           <div className="mt-4 border-t border-[#E6E0D4] pt-4">

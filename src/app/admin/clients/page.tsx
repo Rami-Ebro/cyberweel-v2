@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmDashboardAction } from "@/lib/dashboard-confirmation";
+
 import { PhoneInput } from "@/components/ui/phone-input";
 
 import Link from "next/link";
@@ -172,7 +174,7 @@ export default function AdminClientsPage() {
       });
       const result = await response.json().catch(() => null);
       if (result?.error === "PHONE_MATCH_REQUIRES_CONFIRMATION" && !confirmPhoneDuplicate) {
-        if (window.confirm("رقم الهاتف مستخدم في حساب آخر. هل تريد حفظه رغم ذلك؟")) {
+        if (confirmDashboardAction("رقم الهاتف مستخدم في حساب آخر. هل تريد حفظه رغم ذلك؟")) {
           await saveClientProfile(client, form, true);
         }
         return;
