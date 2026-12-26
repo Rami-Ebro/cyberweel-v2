@@ -93,6 +93,7 @@ for (const path of ["src/app/api/referrals/route.ts","src/app/api/referrals/chec
       "@/lib/db":{db:new Proxy({}, {get:fail})}, "@/lib/partner-auth":{normalizeEmail:s=>s.trim().toLowerCase(),phoneIdentityCandidates:fail},
       "@/lib/partner-referral":{parseAmbassadorReferralCode:()=>null,parsePartnerReferralCode:()=>null},
       "@/lib/referral-tracking":{REFERRAL_CODE_COOKIE:"ref",LEGACY_PARTNER_REFERRAL_COOKIE:"legacy"},
+      "@/lib/referral-identity-lock":{lockReferralIdentity:fail,findDuplicateReferral:fail},
     });
     const r=await route.POST(req({name:"QA",email:"qa@example.test",phone:"abc",notes:"QA"}));
     assert.equal(r.status,400);assert.equal((await r.json()).code,"INVALID_PHONE");
@@ -100,7 +101,8 @@ for (const path of ["src/app/api/referrals/route.ts","src/app/api/referrals/chec
 }
 test("AI lead rejects mixed letters before creating a lead", async () => {
   const route=load("src/app/api/ai/lead/route.ts",{
-    "@/lib/db":{db:new Proxy({}, {get:fail})}, "@/lib/ai/privacy":{cleanPlainText:s=>s,containsArabic:()=>false,normalizeArabicSummary:s=>s}
+    "@/lib/db":{db:new Proxy({}, {get:fail})}, "@/lib/ai/privacy":{cleanPlainText:s=>s,containsArabic:()=>false,normalizeArabicSummary:s=>s},
+    "@/lib/referral-identity-lock":{lockReferralIdentity:fail,findDuplicateReferral:fail}
   });
   const r=await route.POST(req({name:"QA",email:"qa@example.test",phone:"abc12345678",need:"QA",languageName:"English",languageCode:"en",arabicSummary:"QA"}));
   assert.equal(r.status,400);assert.equal((await r.json()).error,"INVALID_PHONE");

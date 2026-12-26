@@ -1,6 +1,7 @@
 import { validatePhone } from "@/lib/partner-contact";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { lockReferralIdentity, findDuplicateReferral } from "@/lib/referral-identity-lock";
 import { db } from "@/lib/db";
 import { cleanPlainText, containsArabic, normalizeArabicSummary } from "@/lib/ai/privacy";
 import {
@@ -90,6 +91,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const referral = await db.$transaction(async (transaction) => {
+      await lockReferralIdentity(transaction, email, phone);
+      if (await findDuplicateReferral(transaction, email, phone)) return null;
       const created = await transaction.partnerReferral.create({
         data: {
           name,
@@ -115,6 +118,7 @@ export async function POST(request: NextRequest) {
       return created;
     });
 
+    if (!referral) return NextResponse.json({ error: "DUPLICATE_REFERRAL_EMAIL" }, { status: 409 });
     return NextResponse.json({ ok: true, referralId: referral.id }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "LEAD_SAVE_FAILED" }, { status: 500 });

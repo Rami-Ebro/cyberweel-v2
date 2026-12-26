@@ -42,7 +42,7 @@ export function projectCreationStages(stagesValue: unknown, financialPlanValue: 
 }
 
 type CreatedProject = { id: string; clientId: string; title: string; createdAt: Date };
-type FirstStage = { name: string; amount: number; currency: string };
+type FirstStage = { id: string; name: string; amount: number; currency: string };
 
 /** Call once inside the transaction that creates a NEW project and its stages. */
 export async function createFirstStageInvoice(
@@ -60,6 +60,7 @@ export async function createFirstStageInvoice(
   await tx.clientInvoice.create({
     data: {
       projectId: project.id,
+      stageId: stage.id,
       number,
       type: "STANDARD",
       amount: stage.amount,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { ClientProjectStatus } from "@prisma/client";
 import { currentAdminAccess } from "@/lib/admin-permissions";
+import { lockProject, mapStageInvoices } from "@/lib/stage-invoice-link";
 import { db } from "@/lib/db";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
@@ -35,42 +36,45 @@ export async function POST(request: NextRequest) {
   const action = body?.action === "close" ? "close" : "status";
   if (!projectId) return NextResponse.json({ error: "المشروع مطلوب" }, { status: 400 });
 
-  const existing = await db.clientProject.findUnique({
-    where: { id: projectId },
-    select: {
-      id: true,
-      clientId: true,
-      title: true,
-      status: true,
-      progress: true,
-      projectStages: {
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        select: { id: true, name: true, status: true, paymentStatus: true, approvedAt: true },
+  return await db.$transaction(async (tx) => {
+    await lockProject(tx, projectId);
+    const existing = await tx.clientProject.findUnique({
+      where: { id: projectId },
+      select: {
+        id: true,
+        clientId: true,
+        title: true,
+        status: true,
+        progress: true,
+        projectStages: {
+          orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+          select: { id: true, name: true, amount: true, currency: true, status: true, paymentStatus: true, approvedAt: true },
+        },
+        invoices: {
+          where: { type: "STANDARD" },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: { id: true, stageId: true, number: true, amount: true, currency: true, status: true, paidAt: true },
+        },
       },
-      invoices: {
-        where: { type: "STANDARD" },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        select: { id: true, number: true, status: true },
-      },
-    },
-  });
-  if (!existing) return NextResponse.json({ error: "المشروع غير موجود" }, { status: 404 });
+    });
+    if (!existing) return NextResponse.json({ error: "المشروع غير موجود" }, { status: 404 });
 
-  if (action === "close") {
-    const blockers: string[] = [];
-    if (!existing.projectStages.length) blockers.push("لا يمكن إغلاق مشروع بلا مراحل تنفيذ.");
-    if (existing.projectStages.some((stage) => stage.status === "CANCELLED")) blockers.push("توجد مرحلة ملغاة ويجب معالجة وضعها قبل الإغلاق.");
-    if (existing.projectStages.some((stage) => stage.status !== "COMPLETED")) blockers.push("يجب إكمال جميع مراحل المشروع قبل الإغلاق.");
-    if (existing.projectStages.some((stage) => stage.paymentStatus !== "PAID")) blockers.push("يجب تسجيل دفع جميع فواتير المراحل قبل الإغلاق.");
-    if (existing.projectStages.some((stage) => !stage.approvedAt)) blockers.push("يجب اعتماد جميع المراحل بعد التسليم قبل الإغلاق.");
-    if (existing.invoices.length < existing.projectStages.length) blockers.push("لم تصدر فاتورة لكل مرحلة من مراحل المشروع.");
-    if (existing.invoices.some((invoice) => invoice.status !== "PAID")) blockers.push("توجد فاتورة مشروع غير مدفوعة.");
+    if (action === "close") {
+      const blockers: string[] = [];
+      if (!existing.projectStages.length) blockers.push("لا يمكن إغلاق مشروع بلا مراحل تنفيذ.");
+      if (existing.projectStages.some((stage) => stage.status === "CANCELLED")) blockers.push("توجد مرحلة ملغاة ويجب معالجة وضعها قبل الإغلاق.");
+      if (existing.projectStages.some((stage) => stage.status !== "COMPLETED")) blockers.push("يجب إكمال جميع مراحل المشروع قبل الإغلاق.");
+      if (existing.projectStages.some((stage) => stage.paymentStatus !== "PAID")) blockers.push("يجب تسجيل دفع جميع فواتير المراحل قبل الإغلاق.");
+      if (existing.projectStages.some((stage) => !stage.approvedAt)) blockers.push("يجب اعتماد جميع المراحل بعد التسليم قبل الإغلاق.");
+      if (existing.invoices.length < existing.projectStages.length) blockers.push("لم تصدر فاتورة لكل مرحلة من مراحل المشروع.");
+      if (existing.invoices.some((invoice) => invoice.status !== "PAID" || !invoice.paidAt)) blockers.push("توجد فاتورة مشروع غير مدفوعة.");
+      if (!mapStageInvoices(existing.projectStages, existing.invoices)) blockers.push("تعذر مطابقة فواتير المشروع مع مراحله. راجع السجلات المالية.");
 
-    if (blockers.length) {
-      return NextResponse.json({ ready: false, error: blockers[0], blockers }, { status: 409 });
-    }
+      if (blockers.length) {
+        return NextResponse.json({ ready: false, error: blockers[0], blockers }, { status: 409 });
+      }
 
-    const project = await db.$transaction(async (tx) => {
+      if (existing.status === "COMPLETED") return NextResponse.json({ ready: true, project: { id: existing.id, status: existing.status, progress: existing.progress } });
       const updated = await tx.clientProject.update({
         where: { id: projectId },
         data: { status: "COMPLETED", progress: 100 },
@@ -98,26 +102,22 @@ export async function POST(request: NextRequest) {
         before: { status: existing.status, progress: existing.progress },
         after: { status: "COMPLETED", progress: 100, stageCount: existing.projectStages.length, invoiceCount: existing.invoices.length },
       });
-      return updated;
-    });
-
-    return NextResponse.json({ ready: true, project });
-  }
-
-  const status = editableProjectStatuses.has(body?.status as ClientProjectStatus)
-    ? body.status as ClientProjectStatus
-    : null;
-  if (!status) {
-    if (body?.status === "COMPLETED") {
-      return NextResponse.json({ error: "لا يتم إكمال المشروع يدويًا. استخدم «إغلاق المشروع» بعد تحقق شروط الإغلاق." }, { status: 409 });
+      return NextResponse.json({ ready: true, project: updated });
     }
-    return NextResponse.json({ error: "حالة المشروع غير صالحة" }, { status: 400 });
-  }
 
-  const progress = executionProgress(existing.projectStages);
-  const effectiveStatus: ClientProjectStatus = status === "PLANNING" && progress > 0 ? "IN_PROGRESS" : status;
+    const status = editableProjectStatuses.has(body?.status as ClientProjectStatus)
+      ? body.status as ClientProjectStatus
+      : null;
+    if (!status) {
+      if (body?.status === "COMPLETED") {
+        return NextResponse.json({ error: "لا يتم إكمال المشروع يدويًا. استخدم «إغلاق المشروع» بعد تحقق شروط الإغلاق." }, { status: 409 });
+      }
+      return NextResponse.json({ error: "حالة المشروع غير صالحة" }, { status: 400 });
+    }
 
-  const updated = await db.$transaction(async (tx) => {
+    const progress = executionProgress(existing.projectStages);
+    const effectiveStatus: ClientProjectStatus = status === "PLANNING" && progress > 0 ? "IN_PROGRESS" : status;
+
     const project = await tx.clientProject.update({
       where: { id: projectId },
       data: { status: effectiveStatus, progress },
@@ -140,8 +140,6 @@ export async function POST(request: NextRequest) {
       before: { status: existing.status, progress: existing.progress },
       after: { status: effectiveStatus, progress, progressSource: "PROJECT_STAGES" },
     });
-    return project;
+    return NextResponse.json({ project });
   });
-
-  return NextResponse.json({ project: updated });
 }

@@ -1,3 +1,4 @@
+import { mapStageInvoices } from "@/lib/stage-invoice-link";
 import { db } from "@/lib/db";
 import { PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
 import { stageExecutionProgressByStageIds } from "@/lib/stage-partner-assignments";
@@ -130,7 +131,8 @@ export async function GET(request: NextRequest) {
       const stageInvoices = project.invoices
         .filter((invoice) => invoice.type === "STANDARD")
         .slice()
-        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());
+        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id));
+      const invoiceLinks = mapStageInvoices(project.projectStages, stageInvoices);
 
       return {
         id: project.id,
@@ -147,14 +149,14 @@ export async function GET(request: NextRequest) {
         dueAt: project.dueAt,
         createdAt: project.createdAt,
         updatedAt: project.updatedAt,
-        projectStages: project.projectStages.map((stage, index) => ({
+        projectStages: project.projectStages.map((stage) => ({
           id: stage.id,
           name: stage.name,
           amount: Number(stage.amount),
           currency: stage.currency,
           status: stage.status,
           paymentStatus: stage.paymentStatus,
-          dueAt: stageInvoices[index]?.dueAt || null,
+          dueAt: invoiceLinks?.get(stage.id)?.dueAt || null,
           completedAt: stage.completedAt,
           paidAt: stage.paidAt,
           executionProgress: stage.status === "COMPLETED" ? 100 : executionProgress.get(stage.id) || 0,

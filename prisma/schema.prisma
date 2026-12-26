@@ -457,6 +457,7 @@ model ProjectStage {
   approvedById       String?
   approvedBy         User?                           @relation("ProjectStageApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
   rewards            AmbassadorReward[]
+  invoice            ClientInvoice?
   partnerAssignments ProjectStagePartnerAssignment[]
   createdAt          DateTime                        @default(now())
   updatedAt          DateTime                        @updatedAt
@@ -588,6 +589,8 @@ model ClientInvoice {
   id        String              @id @default(cuid())
   projectId String
   project   ClientProject       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stageId   String?             @unique
+  stage     ProjectStage?       @relation(fields: [stageId], references: [id], onDelete: SetNull)
   number    String              @unique
   type      ClientInvoiceType   @default(STANDARD)
   amount    Decimal             @db.Decimal(12, 2)

@@ -594,6 +594,10 @@ export function CyberWeelAiAssistant({ mobileLauncherHost }: { mobileLauncherHos
           setLeadError(arabicSite ? PHONE_ERROR_AR : PHONE_ERROR_EN);
           return;
         }
+        if (payload.error === "DUPLICATE_REFERRAL_EMAIL") {
+          setLeadError(arabicSite ? "بيانات التواصل مسجلة مسبقًا. يمكنك متابعة طلبك الحالي مع الفريق." : "These contact details are already registered. You can follow up on your existing request with the team.");
+          return;
+        }
         throw new Error(payload.error || "LEAD_SAVE_FAILED");
       }
       setChat((current) => ({ ...current, leadSubmitted: true }));

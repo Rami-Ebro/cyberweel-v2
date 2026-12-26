@@ -5,6 +5,7 @@ import { writeAdminAudit } from "@/lib/admin-audit";
 import { db } from "@/lib/db";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { clientAccessWhere } from "@/lib/user-identity";
+import { lockProject, mapStageInvoices } from "@/lib/stage-invoice-link";
 import { syncStageReward } from "@/lib/ambassador-rewards";
 
 const invoiceStatuses = new Set<ClientInvoiceStatus>([
@@ -130,6 +131,8 @@ export async function POST(request: NextRequest) {
 
       const year = new Date().getUTCFullYear();
       const invoice = await db.$transaction(async (transaction) => {
+        await lockProject(transaction, project.id);
+        if (type === "STANDARD" && await transaction.projectStage.count({ where: { projectId: project.id } })) throw new Error("STAGED_PROJECT_INVOICE");
         const sequence = await transaction.invoiceSequence.upsert({
           where: { year },
           create: { year, lastNumber: 1 },
@@ -203,6 +206,27 @@ export async function POST(request: NextRequest) {
       }
 
       const result = await db.$transaction(async (tx) => {
+        await lockProject(tx, invoice.projectId);
+        let stageId: string | null = null;
+        if (invoice.type === "STANDARD") {
+          const [standardInvoices, projectStages] = await Promise.all([
+            tx.clientInvoice.findMany({
+              where: { projectId: invoice.projectId, type: "STANDARD" },
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+              select: { id: true, stageId: true, amount: true, currency: true, status: true },
+            }),
+            tx.projectStage.findMany({
+              where: { projectId: invoice.projectId },
+              orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+              select: { id: true, amount: true, currency: true },
+            }),
+          ]);
+          const links = mapStageInvoices(projectStages, standardInvoices);
+          if (projectStages.length) {
+            stageId = links ? [...links].find(([, item]) => item.id === invoice.id)?.[0] || null : null;
+            if (!stageId) throw new Error("STAGE_INVOICE_MISMATCH");
+          }
+        }
         const claimed = await tx.clientInvoice.updateMany({
           where: {
             id: invoice.id,
@@ -215,30 +239,12 @@ export async function POST(request: NextRequest) {
         const updated = await tx.clientInvoice.findUnique({ where: { id: invoice.id } });
         if (!updated) throw new Error("INVOICE_NOT_FOUND");
 
-        let stageId: string | null = null;
-        if (invoice.type === "STANDARD") {
-          const [standardInvoices, projectStages] = await Promise.all([
-            tx.clientInvoice.findMany({
-              where: { projectId: invoice.projectId, type: "STANDARD" },
-              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-              select: { id: true },
-            }),
-            tx.projectStage.findMany({
-              where: { projectId: invoice.projectId },
-              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-              select: { id: true },
-            }),
-          ]);
-          const invoiceIndex = standardInvoices.findIndex((item) => item.id === invoice.id);
-          const stage = invoiceIndex >= 0 ? projectStages[invoiceIndex] : null;
-          if (stage) {
-            stageId = stage.id;
-            await tx.projectStage.update({
-              where: { id: stage.id },
-              data: { paymentStatus: "PAID", paidAt },
-            });
-            await syncStageReward(tx, stage.id);
-          }
+        if (stageId) {
+          await tx.projectStage.update({
+            where: { id: stageId },
+            data: { paymentStatus: "PAID", paidAt },
+          });
+          await syncStageReward(tx, stageId);
         }
 
         await tx.clientNotification.create({
@@ -284,6 +290,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: "الإجراء غير معروف" }, { status: 400 });
   } catch (error) {
+    if (error instanceof Error && error.message === "STAGE_INVOICE_MISMATCH") return NextResponse.json({ error: "تعذر مطابقة فواتير المشروع مع مراحله. راجع السجلات المالية." }, { status: 409 });
+    if (error instanceof Error && error.message === "STAGED_PROJECT_INVOICE") return NextResponse.json({ error: "فاتورة المشروع المرحلية تُصدر من «خطة التنفيذ» عند بدء المرحلة، حتى تبقى الفاتورة مرتبطة بالمرحلة الصحيحة." }, { status: 409 });
     if (error instanceof Error && error.message === "INVOICE_ALREADY_PAID") {
       return NextResponse.json({ error: "الفاتورة مدفوعة مسبقًا ولا يمكن تسجيل دفعة ثانية" }, { status: 409 });
     }

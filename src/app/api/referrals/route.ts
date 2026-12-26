@@ -1,4 +1,5 @@
 import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
+import { lockReferralIdentity, findDuplicateReferral } from "@/lib/referral-identity-lock";
 import { db } from "@/lib/db";
 import { phoneIdentityCandidates } from "@/lib/partner-auth";
 import { parseAmbassadorReferralCode, parsePartnerReferralCode } from "@/lib/partner-referral";
@@ -114,6 +115,8 @@ export async function POST(request: NextRequest) {
         : "إحالة جديدة";
 
     const referral = await db.$transaction(async (tx) => {
+      await lockReferralIdentity(tx, email, phone);
+      if (await findDuplicateReferral(tx, email, phone)) return null;
       const created = await tx.partnerReferral.create({
         data: {
           partnerId: partner?.id || null,
@@ -142,6 +145,10 @@ export async function POST(request: NextRequest) {
       return created;
     });
 
+    if (!referral) return NextResponse.json({
+      error: "بيانات التواصل هذه مسجلة بالفعل كإحالة في CyberWeel ولا يمكن إنشاء إحالة مكررة.",
+      code: "DUPLICATE_REFERRAL_EMAIL",
+    }, { status: 409 });
     return NextResponse.json({ ok: true, attributed, referralId: referral.id }, { status: 201 });
   } catch (error) {
     console.error("[referrals] Failed to create partner referral", {

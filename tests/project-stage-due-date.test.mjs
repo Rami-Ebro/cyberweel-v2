@@ -19,6 +19,6 @@ test("new projects create the first-stage invoice due on the project creation da
 test("client stage cards use invoice due dates rather than execution start dates", () => {
   assert.match(clientDashboardRoute, /const stageInvoices = project\.invoices/);
   assert.match(clientDashboardRoute, /\.filter\(\(invoice\) => invoice\.type === "STANDARD"\)/);
-  assert.match(clientDashboardRoute, /dueAt: stageInvoices\[index\]\?\.dueAt \|\| null/);
+  assert.match(clientDashboardRoute, /dueAt: invoiceLinks\?\.get\(stage\.id\)\?\.dueAt \|\| null/);
   assert.doesNotMatch(clientDashboardRoute, /dueAt: stage\.startsAt/);
 });
