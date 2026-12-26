@@ -1,8 +1,9 @@
 import { Prisma } from "@prisma/client";
+import { stageHasPaidInvoice } from "./stage-invoice-link";
 
 type RewardClient = Pick<
   Prisma.TransactionClient,
-  "clientProject" | "projectStage" | "ambassadorReward"
+  "clientProject" | "projectStage" | "ambassadorReward" | "clientInvoice"
 >;
 
 export const DEFAULT_AMBASSADOR_REWARD_LEVELS = [
@@ -83,6 +84,9 @@ export async function syncStageReward(tx: RewardClient, stageId: string) {
   const amount = new Prisma.Decimal(stage.amount).mul(rate).div(100).toDecimalPlaces(2);
   const existing = stage.rewards.find((item) => item.ambassadorId === ambassadorId);
 
+  const earned = stage.status === "COMPLETED" && stage.paymentStatus === "PAID" && Boolean(stage.approvedAt) &&
+    await stageHasPaidInvoice(tx, stage.project.id, stage.id);
+
   if (!existing) {
     return tx.ambassadorReward.create({
       data: {
@@ -98,11 +102,11 @@ export async function syncStageReward(tx: RewardClient, stageId: string) {
         status:
           stage.status === "CANCELLED" || stage.paymentStatus === "CANCELLED"
             ? "CANCELLED"
-            : stage.status === "COMPLETED" && stage.paymentStatus === "PAID" && stage.approvedAt
+            : earned
               ? "EARNED"
               : "EXPECTED",
         earnedAt:
-          stage.status === "COMPLETED" && stage.paymentStatus === "PAID" && stage.approvedAt
+          earned
             ? new Date()
             : null,
         cancelledAt:
@@ -118,7 +122,6 @@ export async function syncStageReward(tx: RewardClient, stageId: string) {
   if (existing.status === "PAID" || existing.status === "EARNED") return existing;
 
   const cancelled = stage.status === "CANCELLED" || stage.paymentStatus === "CANCELLED";
-  const earned = stage.status === "COMPLETED" && stage.paymentStatus === "PAID" && Boolean(stage.approvedAt);
   return tx.ambassadorReward.update({
     where: { id: existing.id },
     data: {

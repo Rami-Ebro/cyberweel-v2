@@ -46,6 +46,7 @@ function dependencies(db, audit = [], access = { userId: "admin-1", isOwner: tru
     "@/lib/ambassador-rewards": { syncStageReward: fail, rewardRateForNewProject: fail },
     "@/lib/legacy-partner-payment-policy": { legacyPartnerPaymentError },
     "@/lib/first-stage-invoice": load("src/lib/first-stage-invoice.ts"),
+    "@/lib/stage-invoice-link": load("src/lib/stage-invoice-link.ts"),
     "@/lib/request-security": { hasTrustedOrigin: (r) => r.headers.get("origin") === r.nextUrl.origin, invalidOriginResponse: () => NextResponse.json({}, { status: 403 }) },
   };
 }
@@ -286,6 +287,7 @@ test("canonical and client-admin project creation do not write partner financial
     assert.equal(invoices[0].data.amount, 100);
     assert.equal(invoices[0].data.currency, "USD");
     assert.equal(invoices[0].data.paidAt, undefined);
+    assert.ok(invoices[0].data.stageId, "First invoice is explicitly linked to its stage");
     assert.equal(store.writes.filter((w) => w.model === "projectStage")[0].data.position, 1);
     assert.equal(store.writes.filter((w) => w.model === "notification" && w.data.section === "invoices").length, 1);
     assert.equal(store.audit.filter((e) => e.action === "PROJECT_CREATED").length, 1);
@@ -387,8 +389,9 @@ test("admin project listing still serializes legacy partner financial records", 
 test("Rewards GET and reward derivation remain independent of partner payment state", async () => {
   const stage = { id: "stage-1", rewards: [], amount: new Prisma.Decimal(500), currency: "USD", status: "COMPLETED", paymentStatus: "PAID", approvedAt: new Date(), project: { id: "project-1", clientId: "client-1", ambassadorRewardRate: new Prisma.Decimal(10), referral: { id: "ref-1", ambassadorId: "amb-1" } } };
   let saved;
-  const tx = { projectStage: { findUnique: async () => stage }, ambassadorReward: { findUnique: async () => null, create: async ({ data }) => { saved = data; return data; } } };
-  const helpers = load("src/lib/ambassador-rewards.ts");
+  const tx = { projectStage: { findUnique: async () => stage, findMany: async () => [stage] },
+    clientInvoice: { findMany: async () => [{ id: "invoice-1", stageId: stage.id, amount: stage.amount, currency: stage.currency, status: "PAID", paidAt: new Date() }] }, ambassadorReward: { findUnique: async () => null, create: async ({ data }) => { saved = data; return data; } } };
+  const helpers = load("src/lib/ambassador-rewards.ts", { "./stage-invoice-link": load("src/lib/stage-invoice-link.ts") });
   await helpers.syncStageReward(tx, stage.id);
   assert.equal(saved.status, "EARNED");
   assert.equal(saved.amount.toString(), "50");

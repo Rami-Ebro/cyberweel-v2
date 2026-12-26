@@ -1,6 +1,11 @@
 export type DashboardLang = "ar" | "en";
 
 export const dashboardEnglish: Record<string, string> = {
+  "تعذر مطابقة فواتير المشروع مع مراحله. راجع السجلات المالية.": "The project invoices could not be matched to its stages. Review the financial records.",
+  "يجب إدارة مراحل المشروع ودفعاته من خطة التنفيذ وصفحة الفواتير.": "Manage project stages and payments through the execution plan and invoices page.",
+  "تغيّرت حالة المكافأة. حدّث الصفحة وأعد المحاولة.": "The reward status changed. Refresh the page and try again.",
+  "بيانات التواصل هذه مسجلة بالفعل كإحالة في CyberWeel ولا يمكن إنشاء إحالة مكررة.": "This contact is already registered as a CyberWeel referral. Duplicate referrals cannot be created.",
+
   "أدوات السفير": "Ambassador Tools",
   "عدة عمل عملية": "Practical Toolkit",
   "شارك CyberWeel، سجّل الإحالات، واحصل على صياغة عملية للحديث مع العميل—من دون صلاحيات إدارية أو وعود غير معتمدة.": "Share CyberWeel, record referrals, and get practical client-ready wording—without admin access or unapproved promises.",

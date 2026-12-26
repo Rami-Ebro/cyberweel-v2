@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { ProjectStagePaymentStatus, ProjectStageStatus } from "@prisma/client";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
+import { mapStageInvoices, lockProject } from "@/lib/stage-invoice-link";
 import { syncStageReward } from "@/lib/ambassador-rewards";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
@@ -158,11 +159,11 @@ export async function GET(request: NextRequest) {
       client: { select: { id: true, name: true, email: true } },
       referral: { select: { ambassadorId: true } },
       ambassadorRewardRate: true,
-      projectStages: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+      projectStages: { orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }] },
       invoices: {
         where: { type: "STANDARD" },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        select: { id: true, number: true, amount: true, currency: true, status: true, dueAt: true, paidAt: true, createdAt: true },
+        select: { id: true, stageId: true, number: true, amount: true, currency: true, status: true, dueAt: true, paidAt: true, createdAt: true },
       },
     },
   });
@@ -170,6 +171,8 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     projects: projects.map((project) => {
       const blockers = closeBlockers(project.projectStages, project.invoices);
+      const invoiceLinks = mapStageInvoices(project.projectStages, project.invoices);
+      if (!invoiceLinks) blockers.push("تعذر مطابقة فواتير المشروع مع مراحله. راجع السجلات المالية.");
       return {
         id: project.id,
         title: project.title,
@@ -181,9 +184,9 @@ export async function GET(request: NextRequest) {
         client: project.client,
         referral: project.referral,
         ambassadorRewardRate: project.ambassadorRewardRate?.toString() || null,
-        projectStages: project.projectStages.map((stage, index) => ({
+        projectStages: project.projectStages.map((stage) => ({
           ...stagePayload(stage),
-          invoice: project.invoices[index] ? invoicePayload(project.invoices[index]) : null,
+          invoice: invoiceLinks?.get(stage.id) ? invoicePayload(invoiceLinks.get(stage.id)!) : null,
         })),
         closeReadiness: { ready: blockers.length === 0, blockers },
         firstStageSuggestion: project.projectStages.length ? null : firstStageSuggestion(project.financialPlan, project.stages),
@@ -223,14 +226,15 @@ export async function POST(request: NextRequest) {
       if (parsed.error) return NextResponse.json({ error: parsed.error }, { status: 400 });
 
       const createdStages = await db.$transaction(async (tx) => {
+        await lockProject(tx, projectId);
         const existing = await tx.projectStage.findFirst({ where: { projectId }, select: { id: true } });
         if (existing) return [];
 
         const created: Array<ReturnType<typeof stagePayload>> = [];
         const stageIds: string[] = [];
-        for (const input of parsed.stages) {
+        for (const [index, input] of parsed.stages.entries()) {
           const stage = await tx.projectStage.create({
-            data: { projectId, name: input.name, amount: input.amount, currency: input.currency },
+            data: { projectId, position: index + 1, name: input.name, amount: input.amount, currency: input.currency },
           });
           stageIds.push(stage.id);
           await syncStageReward(tx, stage.id);
@@ -272,8 +276,13 @@ export async function POST(request: NextRequest) {
       }
 
       const created = await db.$transaction(async (tx) => {
+        await lockProject(tx, projectId);
+        const prior = await tx.projectStage.findMany({ where: { projectId }, select: { id: true, position: true } });
+        if (sendPaymentRequest && prior.length) throw new Error("FIRST_INVOICE_ALREADY_CREATED");
+        if (sendPaymentRequest && await tx.clientInvoice.count({ where: { projectId, type: "STANDARD" } })) throw new Error("STAGE_INVOICE_MISMATCH");
+        const position = Math.max(0, ...prior.map(stage => stage.position)) + 1;
         const stage = await tx.projectStage.create({
-          data: { projectId, name, amount, currency: project.currency, startsAt: dueAt },
+          data: { projectId, position, name, amount, currency: project.currency, startsAt: dueAt },
         });
         const reward = await syncStageReward(tx, stage.id);
         let invoiceNumber: string | null = null;
@@ -287,7 +296,7 @@ export async function POST(request: NextRequest) {
           });
           invoiceNumber = `CW-${year}-${String(sequence.lastNumber).padStart(4, "0")}`;
           await tx.clientInvoice.create({
-            data: { projectId: project.id, number: invoiceNumber, type: "STANDARD", amount, currency: project.currency, status: "DUE", dueAt },
+            data: { projectId: project.id, stageId: stage.id, number: invoiceNumber, type: "STANDARD", amount, currency: project.currency, status: "DUE", dueAt },
           });
           await tx.clientNotification.create({
             data: {
@@ -316,48 +325,57 @@ export async function POST(request: NextRequest) {
 
     if (action === "start_stage") {
       const stageId = typeof body?.stageId === "string" ? body.stageId.trim() : "";
-      const existing = await db.projectStage.findUnique({
-        where: { id: stageId },
-        include: {
-          project: {
-            select: {
-              id: true,
-              title: true,
-              currency: true,
-              clientId: true,
-              status: true,
-              projectStages: {
-                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-                select: { id: true, status: true, paymentStatus: true, approvedAt: true },
-              },
-              invoices: {
-                where: { type: "STANDARD" },
-                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-                select: { id: true, number: true, status: true },
+      const stageIdentity = await db.projectStage.findUnique({ where: { id: stageId }, select: { projectId: true } });
+      if (!stageIdentity) return NextResponse.json({ error: "المرحلة غير موجودة" }, { status: 404 });
+      return await db.$transaction(async (tx) => {
+        await lockProject(tx, stageIdentity.projectId);
+        const existing = await tx.projectStage.findUnique({
+          where: { id: stageId },
+          include: {
+            project: {
+              select: {
+                id: true,
+                title: true,
+                currency: true,
+                clientId: true,
+                status: true,
+                projectStages: {
+                  orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+                  select: { id: true, amount: true, currency: true, status: true, paymentStatus: true, approvedAt: true },
+                },
+                invoices: {
+                  where: { type: "STANDARD" },
+                  orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+                  select: { id: true, stageId: true, number: true, amount: true, currency: true, status: true, paidAt: true },
+                },
               },
             },
           },
-        },
-      });
-      if (!existing) return NextResponse.json({ error: "المرحلة غير موجودة" }, { status: 404 });
-      if (["COMPLETED", "CANCELLED"].includes(existing.status)) {
-        return NextResponse.json({ error: "لا يمكن بدء مرحلة مكتملة أو ملغاة" }, { status: 409 });
-      }
+        });
+        if (!existing) return NextResponse.json({ error: "المرحلة غير موجودة" }, { status: 404 });
+        if (["COMPLETED", "CANCELLED"].includes(existing.status)) {
+          return NextResponse.json({ error: "لا يمكن بدء مرحلة مكتملة أو ملغاة" }, { status: 409 });
+        }
 
-      const stageIndex = existing.project.projectStages.findIndex((stage) => stage.id === existing.id);
-      if (stageIndex < 0) return NextResponse.json({ error: "تعذر تحديد ترتيب المرحلة" }, { status: 409 });
-      const previousStages = existing.project.projectStages.slice(0, stageIndex);
-      if (previousStages.some((stage) => stage.status !== "COMPLETED" || stage.paymentStatus !== "PAID" || !stage.approvedAt)) {
-        return NextResponse.json({ error: "لا يمكن بدء هذه المرحلة قبل إكمال ودفع واعتماد المرحلة السابقة." }, { status: 409 });
-      }
+        const stageIndex = existing.project.projectStages.findIndex((stage) => stage.id === existing.id);
+        if (stageIndex < 0) return NextResponse.json({ error: "تعذر تحديد ترتيب المرحلة" }, { status: 409 });
+        const invoiceLinks = mapStageInvoices(existing.project.projectStages, existing.project.invoices);
+        if (!invoiceLinks) throw new Error("STAGE_INVOICE_MISMATCH");
+        const previousStages = existing.project.projectStages.slice(0, stageIndex);
+        if (previousStages.some((stage) => stage.status !== "COMPLETED" || stage.paymentStatus !== "PAID" || !stage.approvedAt || invoiceLinks.get(stage.id)?.status !== "PAID" || !invoiceLinks.get(stage.id)?.paidAt)) {
+          return NextResponse.json({ error: "لا يمكن بدء هذه المرحلة قبل إكمال ودفع واعتماد المرحلة السابقة." }, { status: 409 });
+        }
 
-      const linkedInvoice = existing.project.invoices[stageIndex] || null;
-      if (linkedInvoice?.status === "CANCELLED") {
-        return NextResponse.json({ error: "فاتورة هذه المرحلة ملغاة. عالج الفاتورة أولًا قبل متابعة التنفيذ." }, { status: 409 });
-      }
+        const linkedInvoice = invoiceLinks.get(existing.id) || null;
+        if (linkedInvoice?.status === "CANCELLED") {
+          return NextResponse.json({ error: "فاتورة هذه المرحلة ملغاة. عالج الفاتورة أولًا قبل متابعة التنفيذ." }, { status: 409 });
+        }
 
-      const dueAt = existing.startsAt || new Date();
-      const result = await db.$transaction(async (tx) => {
+        if (existing.status === "IN_PROGRESS" && linkedInvoice) {
+          const stage = await tx.projectStage.findUniqueOrThrow({ where: { id: stageId } });
+          return NextResponse.json({ stage: stagePayload(stage), invoice: { id: linkedInvoice.id, number: linkedInvoice.number, status: linkedInvoice.status } });
+        }
+        const dueAt = existing.startsAt || new Date();
         let invoice = linkedInvoice;
         if (!invoice) {
           const year = new Date().getUTCFullYear();
@@ -370,6 +388,7 @@ export async function POST(request: NextRequest) {
           invoice = await tx.clientInvoice.create({
             data: {
               projectId: existing.projectId,
+              stageId: existing.id,
               number,
               type: "STANDARD",
               amount: existing.amount,
@@ -377,7 +396,7 @@ export async function POST(request: NextRequest) {
               status: "DUE",
               dueAt,
             },
-            select: { id: true, number: true, status: true },
+            select: { id: true, stageId: true, number: true, amount: true, currency: true, status: true, paidAt: true },
           });
           await tx.clientNotification.create({
             data: {
@@ -407,59 +426,61 @@ export async function POST(request: NextRequest) {
           before: { status: existing.status },
           after: { status: "IN_PROGRESS", invoiceId: invoice.id, invoiceNumber: invoice.number, invoiceStatus: invoice.status },
         });
-        return { stage, invoice };
+        return NextResponse.json({ stage: stagePayload(stage), invoice: { id: invoice.id, number: invoice.number, status: invoice.status } });
       });
-
-      return NextResponse.json({ stage: stagePayload(result.stage), invoice: result.invoice });
     }
 
     if (action === "update") {
       const stageId = typeof body?.stageId === "string" ? body.stageId.trim() : "";
-      const existing = await db.projectStage.findUnique({
-        where: { id: stageId },
-        include: {
-          project: {
-            select: {
-              id: true,
-              title: true,
-              status: true,
-              progress: true,
-              projectStages: {
-                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-                select: { id: true },
-              },
-              invoices: {
-                where: { type: "STANDARD" },
-                orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-                select: { id: true, status: true },
+      const stageIdentity = await db.projectStage.findUnique({ where: { id: stageId }, select: { projectId: true } });
+      if (!stageIdentity) return NextResponse.json({ error: "المرحلة غير موجودة" }, { status: 404 });
+      return await db.$transaction(async (tx) => {
+        await lockProject(tx, stageIdentity.projectId);
+        const existing = await tx.projectStage.findUnique({
+          where: { id: stageId },
+          include: {
+            project: {
+              select: {
+                id: true,
+                title: true,
+                status: true,
+                progress: true,
+                projectStages: {
+                  orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+                  select: { id: true, amount: true, currency: true },
+                },
+                invoices: {
+                  where: { type: "STANDARD" },
+                  orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+                  select: { id: true, stageId: true, amount: true, currency: true, status: true, paidAt: true },
+                },
               },
             },
           },
-        },
-      });
-      if (!existing) return NextResponse.json({ error: "المرحلة غير موجودة" }, { status: 404 });
+        });
+        if (!existing) return NextResponse.json({ error: "المرحلة غير موجودة" }, { status: 404 });
 
-      const status = stageStatuses.has(body?.status as ProjectStageStatus) ? body.status as ProjectStageStatus : existing.status;
-      const amount = body?.amount === undefined ? Number(existing.amount) : Number(body.amount);
-      const dueAt = body?.dueAt === undefined ? existing.startsAt : dateValue(body.dueAt);
-      const approved = body?.approved === true && status === "COMPLETED";
-      const stageIndex = existing.project.projectStages.findIndex((stage) => stage.id === existing.id);
-      const linkedInvoice = stageIndex >= 0 ? existing.project.invoices[stageIndex] || null : null;
+        const status = stageStatuses.has(body?.status as ProjectStageStatus) ? body.status as ProjectStageStatus : existing.status;
+        const amount = body?.amount === undefined ? Number(existing.amount) : Number(body.amount);
+        const dueAt = body?.dueAt === undefined ? existing.startsAt : dateValue(body.dueAt);
+        const approved = body?.approved === true && status === "COMPLETED";
+        const invoiceLinks = mapStageInvoices(existing.project.projectStages, existing.project.invoices);
+        if (!invoiceLinks) throw new Error("STAGE_INVOICE_MISMATCH");
+        const linkedInvoice = invoiceLinks.get(existing.id) || null;
 
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999.99 || dueAt === undefined) {
-        return NextResponse.json({ error: "بيانات المرحلة غير صالحة" }, { status: 400 });
-      }
-      if (approved && status !== "COMPLETED") {
-        return NextResponse.json({ error: "لا يمكن اعتماد مرحلة غير مكتملة" }, { status: 409 });
-      }
-      if (approved && existing.paymentStatus !== "PAID") {
-        return NextResponse.json({ error: "لا يمكن اعتماد تسليم المرحلة قبل تسجيل دفع فاتورتها." }, { status: 409 });
-      }
-      if (linkedInvoice?.status === "PAID" && amount !== Number(existing.amount)) {
-        return NextResponse.json({ error: "لا يمكن تغيير مبلغ مرحلة بعد دفع فاتورتها." }, { status: 409 });
-      }
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999.99 || dueAt === undefined) {
+          return NextResponse.json({ error: "بيانات المرحلة غير صالحة" }, { status: 400 });
+        }
+        if (approved && status !== "COMPLETED") {
+          return NextResponse.json({ error: "لا يمكن اعتماد مرحلة غير مكتملة" }, { status: 409 });
+        }
+        if (approved && (existing.paymentStatus !== "PAID" || linkedInvoice?.status !== "PAID" || !linkedInvoice.paidAt)) {
+          return NextResponse.json({ error: "لا يمكن اعتماد تسليم المرحلة قبل تسجيل دفع فاتورتها." }, { status: 409 });
+        }
+        if (linkedInvoice?.status === "PAID" && amount !== Number(existing.amount)) {
+          return NextResponse.json({ error: "لا يمكن تغيير مبلغ مرحلة بعد دفع فاتورتها." }, { status: 409 });
+        }
 
-      const updated = await db.$transaction(async (tx) => {
         const stage = await tx.projectStage.update({
           where: { id: stageId },
           data: {
@@ -518,14 +539,14 @@ export async function POST(request: NextRequest) {
           before: { status: existing.status, paymentStatus: existing.paymentStatus, amount: existing.amount.toString(), dueAt: existing.startsAt?.toISOString() || null, projectProgress: existing.project.progress },
           after: { status, paymentStatus: existing.paymentStatus, amount: String(amount), dueAt: dueAt?.toISOString() || null, approved, rewardStatus: reward?.status || null, syncedInvoiceId, projectProgress, projectStatus },
         });
-        return stage;
+        return NextResponse.json({ stage: stagePayload(stage) });
       });
-
-      return NextResponse.json({ stage: stagePayload(updated) });
     }
 
     return NextResponse.json({ error: "الإجراء غير معروف" }, { status: 400 });
   } catch (error) {
+    if (error instanceof Error && error.message === "STAGE_INVOICE_MISMATCH") return NextResponse.json({ error: "تعذر مطابقة فواتير المشروع مع مراحله. راجع السجلات المالية." }, { status: 409 });
+    if (error instanceof Error && error.message === "FIRST_INVOICE_ALREADY_CREATED") return NextResponse.json({ error: "مطالبة المرحلة الأولى أُنشئت مسبقًا" }, { status: 409 });
     console.error("[project-stages] operation failed", error);
     return NextResponse.json({ error: "تعذر حفظ المرحلة" }, { status: 500 });
   }

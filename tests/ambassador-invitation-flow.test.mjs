@@ -93,13 +93,15 @@ function referralRoute({ existingReferral = null, existingUser = null } = {}) {
     partnerReferral: { findFirst: async (query) => { events.push(['lookup', query]); return existingReferral; } },
     user: { findFirst: async () => existingUser },
     $transaction: async (action) => action({
-      partnerReferral: { create: async ({ data }) => { events.push(['create', data]); return { id: 'r1', ...data, commissionAmount: null }; } },
+      $queryRaw: async () => [],
+      partnerReferral: { findFirst: async (query) => { events.push(['lookup', query]); return existingReferral; }, create: async ({ data }) => { events.push(['create', data]); return { id: 'r1', ...data, commissionAmount: null }; } },
       adminNotification: { create: async () => ({}) },
     }),
   };
   const route = loadModule('../src/app/api/ambassador/dashboard/route.ts', {
     '@/lib/db': { db }, '@/lib/user-identity': identity, '@/lib/partner-contact': phoneValidation,
     '@/lib/admin-permissions': {}, '@/lib/ambassador-rewards': {},
+    '@/lib/referral-identity-lock': loadModule('../src/lib/referral-identity-lock.ts', { '@/lib/partner-auth': identity }),
     '@/lib/ambassador-auth': { currentAmbassador: async () => ({ id: 'u1', email: 'ambassador@example.com', phone: '+963999999999', name: 'Ambassador', ambassador: { id: 'a1', referralNumber: 1, profileCompletedAt: new Date() } }) },
     '@/lib/partner-referral': { formatAmbassadorReferralCode: () => 'CWA-0001' },
     '@/lib/request-security': { hasTrustedOrigin: () => true, consumeRateLimit: async () => ({ allowed: true }) },

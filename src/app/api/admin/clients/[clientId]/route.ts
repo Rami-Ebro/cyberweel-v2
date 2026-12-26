@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { lockProject } from "@/lib/stage-invoice-link";
 import { createFirstStageInvoice, projectCreationStages } from "@/lib/first-stage-invoice";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { canAdmin, currentAdminAccess } from "@/lib/admin-permissions";
@@ -178,7 +179,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
           if (rewardSnapshot) await syncStageReward(tx, stage.id);
         }
 
-        const firstStage = parsedStages.stages[0];
+        const firstStage = createdStages[0] ? { ...parsedStages.stages[0], id: createdStages[0] } : null;
         if (!firstStage) throw new Error("FIRST_STAGE_MISSING");
         await tx.clientNotification.create({
           data: { clientId, title: "تمت إضافة مشروع جديد", body: title, section: "projects" },
@@ -261,6 +262,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
       const year = new Date().getUTCFullYear();
       const invoice = await db.$transaction(async (transaction) => {
+        await lockProject(transaction, project.id);
+        if (invoiceType === "STANDARD" && await transaction.projectStage.count({ where: { projectId } })) return null;
         const sequence = await transaction.invoiceSequence.upsert({
           where: { year },
           create: { year, lastNumber: 1 },
@@ -280,6 +283,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
           },
         });
       });
+      if (!invoice) return NextResponse.json({ error: "فاتورة المشروع المرحلية تُصدر من «خطة التنفيذ» عند بدء المرحلة، حتى تبقى الفاتورة مرتبطة بالمرحلة الصحيحة." }, { status: 409 });
       await notify(clientId, invoice.type === "RETURN" ? "صدر مرتجع جديد" : "صدرت فاتورة جديدة", `${invoice.number} — ${amount} ${invoice.currency}`, "invoices");
       return NextResponse.json({ invoice: { ...invoice, amount: Number(invoice.amount) } }, { status: 201 });
     }

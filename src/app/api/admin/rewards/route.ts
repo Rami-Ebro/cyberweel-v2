@@ -2,18 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import type {
   AmbassadorRewardStatus,
   Prisma,
-  ProjectStagePaymentStatus,
-  ProjectStageStatus,
 } from "@prisma/client";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
-import { DEFAULT_AMBASSADOR_REWARD_LEVELS, rewardRateForNewProject, syncStageReward } from "@/lib/ambassador-rewards";
+import { DEFAULT_AMBASSADOR_REWARD_LEVELS, rewardRateForNewProject } from "@/lib/ambassador-rewards";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { lockProject, stageHasPaidInvoice } from "@/lib/stage-invoice-link";
 import { verifyPrivatePaymentProofBlob } from "@/lib/payment-proof-blob";
 
-const stageStatuses = new Set<ProjectStageStatus>(["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "CANCELLED"]);
-const paymentStatuses = new Set<ProjectStagePaymentStatus>(["PENDING", "PAID", "CANCELLED"]);
 const PAYMENT_PROOF_PREFIX = "PAYMENT_PROOF:";
 const ALLOWED_PAYMENT_PROOF_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "application/pdf"]);
 
@@ -161,54 +158,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ project: { ...updated, ambassadorRewardRate: updated.ambassadorRewardRate?.toString() } });
     }
 
-    if (action === "stage_create") {
-      const projectId = typeof body?.projectId === "string" ? body.projectId : "";
-      const name = typeof body?.name === "string" ? body.name.trim().slice(0, 160) : "";
-      const amount = Number(body?.amount);
-      const startsAt = dateInput(body?.startsAt);
-      if (!name || !Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999.99 || startsAt === undefined) {
-        return NextResponse.json({ error: "اسم المرحلة وقيمتها الصحيحة مطلوبان" }, { status: 400 });
-      }
-      const project = await db.clientProject.findUnique({ where: { id: projectId }, select: { id: true, title: true, currency: true, ambassadorRewardRate: true, referral: { select: { ambassadorId: true } } } });
-      if (!project?.referral?.ambassadorId || !project.ambassadorRewardRate) return NextResponse.json({ error: "فعّل مكافآت المشروع وثبّت النسبة أولًا" }, { status: 409 });
-      const stage = await db.$transaction(async (tx) => {
-        const created = await tx.projectStage.create({ data: { projectId, name, amount, currency: project.currency, startsAt } });
-        const reward = await syncStageReward(tx, created.id);
-        await writeAdminAudit(tx, { actorId: access.userId, action: "AMBASSADOR_REWARD_STAGE_CREATED", category: "POSITIVE", entityType: "PROJECT_STAGE", entityId: created.id, entityLabel: `${project.title} — ${name}`, after: { amount: String(amount), currency: project.currency, rewardId: reward?.id } });
-        return created;
-      });
-      return NextResponse.json({ stage: { ...stage, amount: stage.amount.toString() } }, { status: 201 });
-    }
-
-    if (action === "stage_update") {
-      const stageId = typeof body?.stageId === "string" ? body.stageId : "";
-      const existing = await db.projectStage.findUnique({ where: { id: stageId }, include: { project: { select: { title: true } } } });
-      if (!existing) return NextResponse.json({ error: "المرحلة غير موجودة" }, { status: 404 });
-      const status = stageStatuses.has(body?.status as ProjectStageStatus) ? body.status as ProjectStageStatus : existing.status;
-      const paymentStatus = paymentStatuses.has(body?.paymentStatus as ProjectStagePaymentStatus) ? body.paymentStatus as ProjectStagePaymentStatus : existing.paymentStatus;
-      const amount = body?.amount === undefined ? Number(existing.amount) : Number(body.amount);
-      const approved = body?.approved === true;
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999.99) return NextResponse.json({ error: "قيمة المرحلة غير صالحة" }, { status: 400 });
-      if (approved && status !== "COMPLETED") return NextResponse.json({ error: "لا يمكن اعتماد مرحلة غير مكتملة" }, { status: 409 });
-      const stage = await db.$transaction(async (tx) => {
-        const saved = await tx.projectStage.update({
-          where: { id: stageId },
-          data: {
-            name: typeof body?.name === "string" && body.name.trim() ? body.name.trim().slice(0, 160) : existing.name,
-            amount,
-            status,
-            paymentStatus,
-            completedAt: status === "COMPLETED" ? existing.completedAt || new Date() : null,
-            paidAt: paymentStatus === "PAID" ? existing.paidAt || new Date() : null,
-            approvedAt: approved ? existing.approvedAt || new Date() : null,
-            approvedById: approved ? access.userId : null,
-          },
-        });
-        const reward = await syncStageReward(tx, stageId);
-        await writeAdminAudit(tx, { actorId: access.userId, action: "AMBASSADOR_REWARD_STAGE_UPDATED", category: status === "CANCELLED" || paymentStatus === "CANCELLED" ? "SENSITIVE" : status === "COMPLETED" && approved ? "POSITIVE" : "NORMAL", entityType: "PROJECT_STAGE", entityId: stageId, entityLabel: `${existing.project.title} — ${saved.name}`, before: { status: existing.status, paymentStatus: existing.paymentStatus, amount: existing.amount.toString(), approvedAt: existing.approvedAt?.toISOString() || null }, after: { status, paymentStatus, amount: String(amount), approvedAt: saved.approvedAt?.toISOString() || null, rewardStatus: reward?.status } });
-        return saved;
-      });
-      return NextResponse.json({ stage: { ...stage, amount: stage.amount.toString() } });
+    // Retire the historical parallel writer: only project execution and
+    // invoice payment routes may mutate stage execution/payment state.
+    if (action === "stage_create" || action === "stage_update") {
+      return NextResponse.json({ error: "يجب إدارة مراحل المشروع ودفعاته من خطة التنفيذ وصفحة الفواتير." }, { status: 409 });
     }
 
     if (action === "reward_status") {
@@ -280,8 +233,14 @@ export async function POST(request: NextRequest) {
       }
 
       const updated = await db.$transaction(async (tx) => {
-        const saved = await tx.ambassadorReward.update({
-          where: { id: reward.id },
+        await lockProject(tx, reward.projectId);
+        const current = await tx.ambassadorReward.findUnique({ where: { id: reward.id }, include: { projectStage: true } });
+        if (!current || current.status !== reward.status || current.updatedAt.getTime() !== reward.updatedAt.getTime()) throw new Error("REWARD_CHANGED");
+        if ((requested === "EARNED" || (requested === "PAID" && !updatingPaidProof)) &&
+            !(current.projectStage.status === "COMPLETED" && current.projectStage.paymentStatus === "PAID" && current.projectStage.approvedAt &&
+              await stageHasPaidInvoice(tx, current.projectId, current.projectStageId))) throw new Error("REWARD_INVOICE_NOT_PAID");
+        const claimed = await tx.ambassadorReward.updateMany({
+          where: { id: reward.id, status: reward.status, updatedAt: reward.updatedAt },
           data: {
             status: requested,
             earnedAt: requested === "EARNED" ? reward.earnedAt || new Date() : reward.earnedAt,
@@ -291,6 +250,8 @@ export async function POST(request: NextRequest) {
             adminNotes: requested === "PAID" && paymentProof ? paymentProofNotes(paymentProof) : notes || reward.adminNotes,
           },
         });
+        if (claimed.count !== 1) throw new Error("REWARD_CHANGED");
+        const saved = await tx.ambassadorReward.findUniqueOrThrow({ where: { id: reward.id } });
         await writeAdminAudit(tx, {
           actorId: access.userId,
           action: updatingPaidProof
@@ -342,6 +303,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: "الإجراء غير معروف" }, { status: 400 });
   } catch (error) {
+    if (error instanceof Error && error.message === "REWARD_CHANGED") return NextResponse.json({ error: "تغيّرت حالة المكافأة. حدّث الصفحة وأعد المحاولة." }, { status: 409 });
+    if (error instanceof Error && error.message === "REWARD_INVOICE_NOT_PAID") return NextResponse.json({ error: "المرحلة يجب أن تكون مدفوعة ومكتملة ومعتمدة" }, { status: 409 });
     console.error("[admin-rewards] operation failed", error);
     return NextResponse.json({ error: "تعذر حفظ العملية؛ تحقق من عدم تكرار المستوى أو المكافأة" }, { status: 409 });
   }

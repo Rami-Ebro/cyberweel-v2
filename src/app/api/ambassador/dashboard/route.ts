@@ -1,4 +1,6 @@
+import { Prisma } from "@prisma/client";
 import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
+import { lockReferralIdentity, findDuplicateReferral } from "@/lib/referral-identity-lock";
 import { db } from "@/lib/db";
 import { normalizePhone, phoneIdentityCandidates } from "@/lib/user-identity";
 import { canAdmin } from "@/lib/admin-permissions";
@@ -92,35 +94,6 @@ function paymentProofFromNotes(value: string | null | undefined): PaymentProof |
   } catch {
     return null;
   }
-}
-
-function normalizeDigits(value: string) {
-  const arabic = "٠١٢٣٤٥٦٧٨٩";
-  const eastern = "۰۱۲۳۴۵۶۷۸۹";
-  return value
-    .replace(/[٠-٩]/g, (digit) => String(arabic.indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String(eastern.indexOf(digit)));
-}
-
-function financialPlanAmounts(value: string | null) {
-  if (!value) return [];
-  return value
-    .split(/\r?\n/)
-    .map((line) => normalizeDigits(line))
-    .map((line) => {
-      const match = line.match(/(?:\$\s*([0-9][0-9.,]*)|([0-9][0-9.,]*)\s*(?:\$|USD|EUR|SYP|TRY|دولار|دولارات|يورو|ليرة))/i);
-      return Number((match?.[1] || match?.[2] || "0").replace(/,/g, ""));
-    })
-    .filter((amount) => Number.isFinite(amount) && amount > 0);
-}
-
-function plannedProjectAmount(project: ReferralProjectSnapshot) {
-  const planned = financialPlanAmounts(project.financialPlan);
-  if (planned.length) return planned.reduce((sum, value) => sum + value, 0);
-  return project.projectStages.reduce((sum, stage) => {
-    const value = Number(stage.amount.toString());
-    return Number.isFinite(value) ? sum + value : sum;
-  }, 0);
 }
 
 function serializeReferral<T extends {
@@ -231,27 +204,19 @@ export async function GET(request: NextRequest) {
     summaries.set(currency, summary);
   }
 
-  const rewardSummaries = new Map<string, { currency: string; total: number; expected: number; earned: number; paid: number }>();
-
-  for (const referral of rawReferrals) {
-    const project = referral.clientProject;
-    const rate = Number(project?.ambassadorRewardRate?.toString() || 0);
-    if (!project || !Number.isFinite(rate) || rate <= 0) continue;
-    const projectAmount = plannedProjectAmount(project);
-    if (!Number.isFinite(projectAmount) || projectAmount <= 0) continue;
-    const currency = project.currency.toUpperCase();
-    const summary = rewardSummaries.get(currency) || { currency, total: 0, expected: 0, earned: 0, paid: 0 };
-    summary.total += projectAmount * rate / 100;
-    rewardSummaries.set(currency, summary);
-  }
-
+  // Reward records, not the original planned contract, are the ledger.
+  // Sum each stored status with Decimal precision to exclude cancellations.
+  const rewardSummaries = new Map<string, { currency: string; total: Prisma.Decimal; expected: Prisma.Decimal; earned: Prisma.Decimal; paid: Prisma.Decimal }>();
   const rewards = rawRewards.map((reward) => {
-    const value = Number(reward.amount);
     const currency = reward.currency.toUpperCase();
-    const summary = rewardSummaries.get(currency) || { currency, total: 0, expected: 0, earned: 0, paid: 0 };
-    if (reward.status === "EARNED") summary.earned += value;
-    if (reward.status === "PAID") summary.paid += value;
-    if (!summary.total && reward.status !== "CANCELLED") summary.total += value;
+    const summary = rewardSummaries.get(currency) || {
+      currency, total: new Prisma.Decimal(0), expected: new Prisma.Decimal(0),
+      earned: new Prisma.Decimal(0), paid: new Prisma.Decimal(0),
+    };
+    if (reward.status === "EXPECTED") summary.expected = summary.expected.add(reward.amount);
+    if (reward.status === "EARNED") summary.earned = summary.earned.add(reward.amount);
+    if (reward.status === "PAID") summary.paid = summary.paid.add(reward.amount);
+    summary.total = summary.expected.add(summary.earned).add(summary.paid);
     rewardSummaries.set(currency, summary);
     const { adminNotes, ...publicReward } = reward;
     return {
@@ -262,11 +227,6 @@ export async function GET(request: NextRequest) {
       paymentProof: paymentProofFromNotes(adminNotes),
     };
   });
-
-  for (const summary of rewardSummaries.values()) {
-    summary.total = Math.max(summary.total, summary.earned + summary.paid);
-    summary.expected = Math.max(0, summary.total - summary.earned - summary.paid);
-  }
 
   const currentLevel = successfulThisMonth
     ? [...rewardLevels].reverse().find((level) => level.minSuccessfulReferrals <= successfulThisMonth) || null
@@ -388,10 +348,7 @@ export async function POST(request: NextRequest) {
   }
 
   const [existingReferral, existingUser] = await Promise.all([
-    db.partnerReferral.findFirst({
-      where: { OR: [...(email ? [{ email: { equals: email, mode: "insensitive" as const } }] : []), ...(phone ? [{ phone: { in: phoneCandidates } }] : [])] },
-      select: { id: true, status: true, ambassadorId: true, convertedClientId: true },
-    }),
+    findDuplicateReferral(db, email, phone),
     db.user.findFirst({
       where: { OR: [...(email ? [{ email }] : []), ...(phone ? [{ phone: { in: phoneCandidates } }] : [])] },
       select: { id: true, role: true },
@@ -422,6 +379,8 @@ export async function POST(request: NextRequest) {
   const ambassadorName = user.name || user.email;
 
   const referral = await db.$transaction(async (tx) => {
+    await lockReferralIdentity(tx, email, phone);
+    if (await findDuplicateReferral(tx, email, phone)) return null;
     const createdReferral = await tx.partnerReferral.create({
       data: {
         ambassadorId: user.ambassador!.id,
@@ -448,5 +407,9 @@ export async function POST(request: NextRequest) {
     return createdReferral;
   });
 
+  if (!referral) return NextResponse.json({
+    error: "DUPLICATE_REFERRAL_EMAIL",
+    message: "بيانات التواصل هذه مسجلة بالفعل كإحالة في CyberWeel ولا يمكن إنشاء إحالة مكررة.",
+  }, { status: 409 });
   return NextResponse.json({ referral: serializeReferral(referral) }, { status: 201 });
 }
