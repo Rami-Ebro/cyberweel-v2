@@ -71,6 +71,19 @@ function sourceFromSearch(search: string) {
     ? candidates[0] : "";
 }
 
+const filterKeys = ["search", "status", "ambassadorId", "source", "contactMethod", "from", "to"] as const;
+type ReferralFilters = Record<typeof filterKeys[number], string>;
+const emptyFilters: ReferralFilters = { search: "", status: "", ambassadorId: "", source: "", contactMethod: "", from: "", to: "" };
+
+function readFilters(form: HTMLFormElement): ReferralFilters {
+  const data = new FormData(form);
+  return Object.fromEntries(filterKeys.map((key) => [key, String(data.get(key) ?? "").trim()])) as ReferralFilters;
+}
+
+function filterQuery(filters: ReferralFilters) {
+  return new URLSearchParams(Object.entries(filters).filter(([, value]) => value)).toString();
+}
+
 const statusColors: Record<ReferralStatus, string> = {
   NEW: "bg-sky-50 text-sky-800",
   CONTACTED: "bg-violet-50 text-violet-800",
@@ -99,80 +112,78 @@ export default function ReferralAdmin() {
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
   const latestRequest = useRef<AbortController | null>(null);
-  const [appliedSource, setAppliedSource] = useState(() => typeof window === "undefined" ? "" : sourceFromSearch(window.location.search));
-  const [activeFilterCount, setActiveFilterCount] = useState(0);
+  const [appliedFilters, setAppliedFilters] = useState<ReferralFilters>(emptyFilters);
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const activeFilterCount = Object.values(appliedFilters).filter(Boolean).length;
 
   function syncSource(source: string) {
     const url = new URL(window.location.href);
     if (source) url.searchParams.set("source", source);
     else url.searchParams.delete("source");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-    setAppliedSource(source);
   }
 
-  async function load(query = "") {
+  async function load(filters: ReferralFilters, syncUrl = false) {
     latestRequest.current?.abort();
     const controller = new AbortController();
     latestRequest.current = controller;
     const { signal } = controller;
-    const response = await fetch(`/api/admin/referrals?${query}`, { cache: "no-store", signal });
-    const payload = await response.json();
-    signal.throwIfAborted();
-    if (!response.ok) throw new Error(dashboardErrorMessage(payload.error, "تعذر تحميل الإحالات"));
-    setItems(payload.referrals || []);
-    setAmbassadors(payload.ambassadors || []);
+    setLoading(true);
+    try {
+      const response = await fetch(`/api/admin/referrals?${filterQuery(filters)}`, { cache: "no-store", signal });
+      const payload = await response.json();
+      signal.throwIfAborted();
+      if (!response.ok) throw new Error(dashboardErrorMessage(payload.error, "تعذر تحميل الإحالات"));
+      if (syncUrl) syncSource(filters.source);
+      setItems(payload.referrals || []);
+      setAmbassadors(payload.ambassadors || []);
+      setAppliedFilters(filters);
+      setLoaded(true);
+    } finally {
+      if (latestRequest.current === controller) setLoading(false);
+    }
   }
 
   useEffect(() => {
     const source = sourceFromSearch(window.location.search);
-    const query = source ? new URLSearchParams({ source }).toString() : "";
     let active = true;
     void Promise.resolve().then(async () => {
       if (!active) return;
-      await load(query);
-      if (!active) return;
-      setAppliedSource(source);
-      setActiveFilterCount(source ? 1 : 0);
+      await load({ ...emptyFilters, source });
     }).catch((cause) => {
       if (active && !(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر تحميل الإحالات");
     });
     return () => {
       active = false;
-      latestRequest.current?.abort();
+      const request = latestRequest.current;
+      latestRequest.current = null;
+      request?.abort();
     };
   }, []);
 
-  function filter(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function applyFilters(filters: ReferralFilters) {
     if (!canChangeFilters()) return;
+    if (filters.from && filters.to && filters.from > filters.to) {
+      setError("تاريخ البداية يجب ألا يكون بعد تاريخ النهاية.");
+      return;
+    }
     setError("");
     setMessage("");
-    const params = new URLSearchParams(new FormData(event.currentTarget) as never);
-    void load(params.toString())
-      .then(() => {
-        syncSource(params.get("source") || "");
-        setActiveFilterCount([...params.values()].filter((value) => value.trim().length > 0).length);
-        setFiltersOpen(false);
-      })
+    void load(filters, true)
+      .then(() => setFiltersOpen(false))
       .catch((cause) => {
         if (!(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر تطبيق الفلاتر");
       });
   }
 
-  function resetFilters(form: HTMLFormElement | null) {
-    if (!canChangeFilters()) return;
-    form?.reset();
-    setError("");
-    setMessage("");
-    void load()
-      .then(() => {
-        syncSource("");
-        setActiveFilterCount(0);
-        setFiltersOpen(false);
-      })
-      .catch((cause) => {
-        if (!(cause instanceof DOMException && cause.name === "AbortError")) setError(cause instanceof Error ? cause.message : "تعذر إعادة ضبط الفلاتر");
-      });
+  function filter(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    applyFilters(readFilters(event.currentTarget));
+  }
+
+  function resetFilters() {
+    applyFilters(emptyFilters);
   }
 
   async function saveReferral(referral: Referral, values: ReferralDraft) {
@@ -208,10 +219,11 @@ export default function ReferralAdmin() {
       {error && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 font-bold text-rose-800">{error}</p>}
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm font-bold text-slate-600">{items.length ? `${items.length} إحالة ظاهرة` : "الإحالات تظهر هنا مباشرة"}</p>
+        <p role="status" className="text-sm font-bold text-slate-600">{loading ? "جارٍ تحميل الإحالات..." : loaded ? `${items.length} إحالة ظاهرة` : "تعذر إظهار الإحالات"}</p>
         <button
           type="button"
           aria-expanded={filtersOpen}
+          disabled={loading}
           aria-controls="referral-filters"
           onClick={() => setFiltersOpen((open) => !open)}
           className="inline-flex items-center gap-2 rounded-xl border border-[#B89A5A] bg-white px-4 py-3 font-black text-[#7A5E27] shadow-sm transition hover:bg-[#FCFAF6]"
@@ -225,30 +237,30 @@ export default function ReferralAdmin() {
 
       {filtersOpen && (
         <form id="referral-filters" onSubmit={filter} className="mt-3 grid gap-3 rounded-2xl border border-[#E5DED0] bg-white p-4 shadow-sm md:grid-cols-4">
-          <input name="search" placeholder="بحث بالعميل" className="rounded-xl border border-[#D8D2C4] p-3" />
-          <select name="status" className="rounded-xl border border-[#D8D2C4] p-3">
+          <input name="search" defaultValue={appliedFilters.search} aria-label="بحث بالعميل" placeholder="بحث بالعميل" className="rounded-xl border border-[#D8D2C4] p-3" />
+          <select name="status" defaultValue={appliedFilters.status} aria-label="حالة التواصل" className="rounded-xl border border-[#D8D2C4] p-3">
             <option value="">كل حالات التواصل</option>
             {(Object.keys(referralLabels) as ReferralStatus[]).map((status) => <option key={status} value={status}>{referralLabels[status]}</option>)}
           </select>
-          <select name="ambassadorId" className="rounded-xl border border-[#D8D2C4] p-3">
+          <select name="ambassadorId" defaultValue={appliedFilters.ambassadorId} aria-label="السفير" className="rounded-xl border border-[#D8D2C4] p-3">
             <option value="">كل السفراء</option>
             {ambassadors.map((ambassador) => <option key={ambassador.id} value={ambassador.id}>{ambassador.user.name || ambassador.user.email}</option>)}
           </select>
-          <select name="source" defaultValue={appliedSource} className="rounded-xl border border-[#D8D2C4] p-3">
+          <select name="source" defaultValue={appliedFilters.source} aria-label="مصدر الإحالة" className="rounded-xl border border-[#D8D2C4] p-3">
             <option value="">كل مصادر الإحالة</option>
             {Object.entries(sourceLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
-          <input name="contactMethod" placeholder="طريقة التواصل" className="rounded-xl border border-[#D8D2C4] p-3" />
-          <label className="grid gap-1 text-xs font-bold text-slate-500">من تاريخ<DateInput name="from" className="rounded-xl border border-[#D8D2C4] p-3 text-base text-slate-900" /></label>
-          <label className="grid gap-1 text-xs font-bold text-slate-500">إلى تاريخ<DateInput name="to" className="rounded-xl border border-[#D8D2C4] p-3 text-base text-slate-900" /></label>
+          <input name="contactMethod" defaultValue={appliedFilters.contactMethod} aria-label="طريقة التواصل" placeholder="طريقة التواصل" className="rounded-xl border border-[#D8D2C4] p-3" />
+          <label className="grid gap-1 text-xs font-bold text-slate-500">من تاريخ<DateInput name="from" defaultValue={appliedFilters.from} className="rounded-xl border border-[#D8D2C4] p-3 text-base text-slate-900" /></label>
+          <label className="grid gap-1 text-xs font-bold text-slate-500">إلى تاريخ<DateInput name="to" defaultValue={appliedFilters.to} className="rounded-xl border border-[#D8D2C4] p-3 text-base text-slate-900" /></label>
           <div className="flex flex-col gap-2 self-end sm:flex-row md:col-span-4 md:justify-end">
-            <button type="button" onClick={(event) => resetFilters(event.currentTarget.form)} className="rounded-xl border border-[#D8D2C4] bg-white px-5 py-3 font-bold text-slate-700 transition hover:bg-[#F7F3EB]">إعادة الضبط</button>
-            <button className="rounded-xl bg-[#111827] px-5 py-3 font-bold text-white transition hover:bg-[#1F2937]">تطبيق الفلاتر</button>
+            <button type="button" onClick={resetFilters} disabled={loading} className="rounded-xl border border-[#D8D2C4] bg-white px-5 py-3 font-bold text-slate-700 transition hover:bg-[#F7F3EB]">إعادة الضبط</button>
+            <button type="submit" disabled={loading} className="rounded-xl bg-[#111827] px-5 py-3 font-bold text-white transition hover:bg-[#1F2937]">تطبيق الفلاتر</button>
           </div>
         </form>
       )}
 
-      <div className="mt-5 grid gap-5">
+      <div aria-busy={loading} className="mt-5 grid gap-5">
         {items.map((referral) => (
           <ReferralEditor
             key={referral.id}
@@ -265,7 +277,7 @@ export default function ReferralAdmin() {
             onSave={saveReferral}
           />
         ))}
-        {!items.length && <p className="rounded-2xl border border-dashed border-[#D8D2C4] bg-white p-10 text-center text-slate-500">لا توجد إحالات مطابقة.</p>}
+        {loaded && !loading && !items.length && <p className="rounded-2xl border border-dashed border-[#D8D2C4] bg-white p-10 text-center text-slate-500">لا توجد إحالات مطابقة.</p>}
       </div>
     </AdminShell>
   );

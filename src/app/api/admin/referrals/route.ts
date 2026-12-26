@@ -79,6 +79,19 @@ export async function GET(request: NextRequest) {
   const contactMethod = query.get("contactMethod");
   const source = query.get("source");
 
+  function validDate(value: string | null) {
+    if (!value) return true;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(value + "T00:00:00.000Z");
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  }
+  if (status && !REFERRAL_STATUSES.includes(status as typeof REFERRAL_STATUSES[number])) {
+    return NextResponse.json({ error: "حالة التواصل المحددة غير صالحة." }, { status: 400 });
+  }
+  if (!validDate(from) || !validDate(to) || (from && to && from > to)) {
+    return NextResponse.json({ error: "نطاق التاريخ غير صالح؛ تحقق من تاريخ البداية والنهاية." }, { status: 400 });
+  }
+
   const [referrals, ambassadors] = await Promise.all([
     db.partnerReferral.findMany({
       where: {
