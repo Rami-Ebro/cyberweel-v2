@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { clientAccessWhere } from "@/lib/user-identity";
 
 async function currentClient(request: NextRequest) {
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return null;
   return db.user.findFirst({
     where: clientAccessWhere(session.userId),

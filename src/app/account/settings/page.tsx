@@ -81,6 +81,7 @@ export default function AccountSettingsPage() {
         return;
       }
 
+      if (data.reauthenticate) { router.replace("/login"); router.refresh(); return; }
       setAccount(data.account);
       setMessage("تم حفظ إعدادات الحساب بنجاح");
       formElement.querySelectorAll<HTMLInputElement>('input[type="password"]').forEach((input) => { input.value = ""; });

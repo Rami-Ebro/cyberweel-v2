@@ -18,16 +18,31 @@ export function AdminNotificationCenter() {
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState("");
   const centerRef = useRef<HTMLDivElement>(null);
   const mobilePanelRef = useRef<HTMLDivElement>(null);
   const desktopPanelRef = useRef<HTMLDivElement>(null);
 
   const loadNotifications = useCallback(async () => {
-    const response = await fetch("/api/admin/notifications", { cache: "no-store" });
-    if (!response.ok) return;
-    const data = await response.json();
-    setNotifications(data.notifications || []);
-    setUnread(data.unread || 0);
+    try {
+      const response = await fetch("/api/admin/notifications", { cache: "no-store" });
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) {
+          setNotifications([]);
+          setUnread(0);
+          setNotice("لا توجد إشعارات متاحة وفق صلاحيات حسابك.");
+        } else {
+          setNotice("تعذر تحديث الإشعارات.");
+        }
+        return;
+      }
+      const data = await response.json();
+      setNotifications(data.notifications || []);
+      setUnread(data.unread || 0);
+      setNotice("");
+    } catch {
+      setNotice("تعذر تحديث الإشعارات.");
+    }
   }, []);
 
   useEffect(() => {
@@ -82,14 +97,21 @@ export function AdminNotificationCenter() {
 
   async function openNotification(notification: AdminNotification) {
     if (!notification.readAt) {
-      const readAt = new Date().toISOString();
-      setNotifications((current) => current.map((item) => item.id === notification.id ? { ...item, readAt } : item));
-      setUnread((value) => Math.max(0, value - 1));
-      await fetch("/api/admin/notifications", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: notification.id }),
-      });
+      try {
+        const response = await fetch("/api/admin/notifications", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: notification.id }),
+        });
+        if (!response.ok) {
+          await loadNotifications();
+          setNotice("تعذر تأكيد قراءة الإشعار.");
+          return;
+        }
+      } catch {
+        setNotice("تعذر تأكيد قراءة الإشعار.");
+        return;
+      }
     }
     setOpen(false);
     const fallbackByKind: Record<string, string> = {
@@ -102,21 +124,36 @@ export function AdminNotificationCenter() {
       CLIENT_SUBMISSION: "/admin/clients",
       REFERRAL_CREATED: "/admin/referrals",
     };
-    const target = notification.href?.startsWith("/") && !notification.href.startsWith("//")
-      ? notification.href
-      : fallbackByKind[notification.kind] || "/admin/partners?section=overview";
+    let target = fallbackByKind[notification.kind] || "/admin/partners?section=overview";
+    try {
+      const destination = new URL(notification.href, window.location.origin);
+      if (destination.origin === window.location.origin && destination.pathname.startsWith("/admin/")) {
+        target = destination.pathname + destination.search + destination.hash;
+      }
+    } catch {
+      // Unknown or malformed historical links use a safe internal fallback.
+    }
     window.location.assign(target);
   }
 
   async function markAllRead() {
-    const readAt = new Date().toISOString();
-    setNotifications((current) => current.map((notification) => ({ ...notification, readAt: notification.readAt || readAt })));
-    setUnread(0);
-    await fetch("/api/admin/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ all: true }),
-    });
+    try {
+      const response = await fetch("/api/admin/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all: true }),
+      });
+      if (!response.ok) {
+        await loadNotifications();
+        setNotice("تعذر تأكيد قراءة كل الإشعارات.");
+        return;
+      }
+      // Reload this admin's actual acknowledgement state; alerts that have arrived
+      // in the meantime must not be incorrectly marked read on the client.
+      await loadNotifications();
+    } catch {
+      setNotice("تعذر تأكيد قراءة كل الإشعارات.");
+    }
   }
 
   const panelContent = (
@@ -125,6 +162,7 @@ export function AdminNotificationCenter() {
         <div><strong>إشعارات الإدارة</strong><p className="text-xs text-slate-500 dark:text-slate-400">{unread} غير مقروء</p></div>
         <button type="button" onClick={() => void markAllRead()} disabled={!unread} className="text-xs font-bold text-[#9A7D43] disabled:opacity-40">تحديد الكل كمقروء</button>
       </div>
+      {notice && <p role="status" className="px-2 pt-2 text-xs text-slate-500 dark:text-slate-400">{notice}</p>}
       <div className="mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain sm:max-h-96">
         {notifications.map((notification) => (
           <button key={notification.id} type="button" onClick={() => void openNotification(notification)} className={`w-full rounded-xl p-3 text-right transition ${notification.readAt ? "bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-300" : "bg-amber-50 text-[#111827] dark:bg-amber-950/30 dark:text-amber-100"}`}>

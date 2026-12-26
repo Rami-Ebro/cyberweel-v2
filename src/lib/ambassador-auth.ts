@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
 
 async function ambassadorFromToken(token?: string | null) {
-  const session = readPartnerSession(token);
+  const session = await readPartnerSession(token);
   if (!session) return null;
 
   const user = await db.user.findUnique({
@@ -22,6 +22,7 @@ async function ambassadorFromToken(token?: string | null) {
           referralNumber: true,
           status: true,
           phone: true,
+          age: true,
           country: true,
           contactMethod: true,
           payoutMethod: true,

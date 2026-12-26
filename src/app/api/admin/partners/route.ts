@@ -8,11 +8,13 @@ import {
   decideCollaborationApplication,
 } from "@/lib/accept-collaboration";
 import { clientAccessWhere } from "@/lib/user-identity";
-import type { ClientProjectStatus } from "@prisma/client";
 import { AdminUserProfileError, validatedAdminUserProfile } from "@/lib/admin-user-profile";
 import { writeAdminAudit } from "@/lib/admin-audit";
-import { syncStageReward } from "@/lib/ambassador-rewards";
 import { legacyPartnerPaymentError } from "@/lib/legacy-partner-payment-policy";
+import { projectMetadataPolicy } from "@/lib/project-metadata-policy";
+import { lockProject } from "@/lib/stage-invoice-link";
+import { POST as createCanonicalProject } from "@/app/api/admin/projects/route";
+import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 
 function normalizeProjectLink(value: string) {
   const trimmed = value.trim();
@@ -150,7 +152,7 @@ export async function GET(request: NextRequest) {
   const wantOverview = !scope || scope === "all" || scope === "overview";
   const wantPartners = !scope || scope === "all" || scope === "partners";
   const wantProjects = !scope || scope === "all" || scope === "projects";
-  const wantReferrals = !scope || scope === "all" || scope === "overview" || scope === "projects";
+  const wantReferrals = !scope || scope === "all" || scope === "overview";
 
   const [partners, referrals, applications, overviewStats, clients, clientProjects] = await Promise.all([
     canView[1] && wantPartners
@@ -173,13 +175,18 @@ export async function GET(request: NextRequest) {
             },
           })
         : [],
-    (canView[2] || canView[3] || canView[0]) && wantReferrals
+    canView[2] && wantReferrals
       ? db.partnerReferral.findMany({
           orderBy: { createdAt: "desc" },
-          take: scope === "overview" ? 8 : 250,
-          include: {
-            partner: { include: { user: { select: { name: true, email: true } } } },
-            ambassador: { include: { user: { select: { name: true, email: true } } } },
+          take: 8,
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            createdAt: true,
+            source: true,
+            partner: { select: { user: { select: { name: true } } } },
+            ambassador: { select: { user: { select: { name: true } } } },
           },
         })
       : [],
@@ -554,261 +561,78 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (body?.entity === "project_update") {
+    if (!hasTrustedOrigin(request)) return invalidOriginResponse();
     const access = await currentAdminAccess(request);
-    if (!access || !(access.isOwner || access.permissions.includes("projects"))) {
-      return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
-    }
+    if (!access || !(access.isOwner || access.permissions.includes("projects"))) return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
     const paymentError = legacyPartnerPaymentError(body);
     if (paymentError) return NextResponse.json({ error: paymentError, code: "LEGACY_PARTNER_PAYMENT_DISABLED" }, { status: 409 });
-
     const projectId = typeof body?.projectId === "string" ? body.projectId.trim() : id;
-    const title = typeof body?.title === "string" ? body.title.trim() : "";
     if (!projectId) return NextResponse.json({ error: "المشروع مطلوب" }, { status: 400 });
+    const title = typeof body?.title === "string" ? body.title.trim() : "";
     if (!title) return NextResponse.json({ error: "اسم المشروع مطلوب" }, { status: 400 });
+    const dueAt = body?.dueAt === undefined ? undefined : body?.dueAt ? new Date(body.dueAt) : null;
+    if (dueAt && Number.isNaN(dueAt.getTime())) return NextResponse.json({ error: "موعد التسليم غير صالح" }, { status: 400 });
+    const parsedLinks = body.links !== undefined ? parseProjectLinks(body.links) : null;
+    if (parsedLinks?.invalid.length) return NextResponse.json({ error: `الرابط غير صالح: ${parsedLinks.invalid[0]}` }, { status: 400 });
 
-    const allowedStatuses = ["PLANNING", "IN_PROGRESS", "REVIEW", "COMPLETED", "ON_HOLD", "CANCELLED"] as const;
-    const projectStatus = typeof body?.projectStatus === "string" && (allowedStatuses as readonly string[]).includes(body.projectStatus)
-      ? (body.projectStatus as ClientProjectStatus)
-      : null;
-    if (!projectStatus) return NextResponse.json({ error: "حالة المشروع غير صالحة" }, { status: 400 });
-
-    const progress = Number(body?.progress);
-    if (!Number.isInteger(progress) || progress < 0 || progress > 100) {
-      return NextResponse.json({ error: "نسبة التقدم يجب أن تكون بين 0 و100" }, { status: 400 });
-    }
-
-    const currency = typeof body?.currency === "string" ? body.currency.trim().toUpperCase() : "";
-    if (!/^[A-Z]{3}$/.test(currency)) {
-      return NextResponse.json({ error: "رمز العملة غير صالح" }, { status: 400 });
-    }
-
-    const dueAt = body?.dueAt ? new Date(body.dueAt) : null;
-    if (dueAt && Number.isNaN(dueAt.getTime())) {
-      return NextResponse.json({ error: "موعد التسليم غير صالح" }, { status: 400 });
-    }
-
-    const parsedLinks = parseProjectLinks(body?.links);
-    if (parsedLinks.invalid.length) {
-      return NextResponse.json({ error: `الرابط غير صالح: ${parsedLinks.invalid[0]}` }, { status: 400 });
-    }
-
-    const existing = await db.clientProject.findUnique({
-      where: { id: projectId },
-      select: { id: true, clientId: true, title: true, status: true, progress: true, currency: true, dueAt: true, partnerAssignments: { select: { id: true, partnerId: true } } },
-    });
-    if (!existing) return NextResponse.json({ error: "المشروع غير موجود" }, { status: 404 });
-
-    const requestedPartnerIds = partnerIdsFromBody(body);
-    const existingPartnerIds = new Set(existing.partnerAssignments.map((assignment) => assignment.partnerId));
-    const newPartnerIds = requestedPartnerIds.filter((partnerId) => !existingPartnerIds.has(partnerId));
-    if (newPartnerIds.length) {
-      const activePartners = await db.partner.count({ where: { id: { in: newPartnerIds }, status: "ACTIVE" } });
-      if (activePartners !== newPartnerIds.length) {
+    return await db.$transaction(async (tx) => {
+      await lockProject(tx, projectId);
+      const existing = await tx.clientProject.findUnique({
+        where: { id: projectId },
+        include: { partnerAssignments: { select: { id: true, partnerId: true } }, _count: { select: { projectStages: true } } },
+      });
+      if (!existing) return NextResponse.json({ error: "المشروع غير موجود" }, { status: 404 });
+      const structured = existing._count.projectStages > 0;
+      const policy = projectMetadataPolicy(existing, body, "projectStatus", structured);
+      if (policy.error) return NextResponse.json({ error: policy.error, code: "PROJECT_EXECUTION_LOCKED" }, { status: 409 });
+      const existingPartnerIds = new Set(existing.partnerAssignments.map((assignment) => assignment.partnerId));
+      const newPartnerIds = partnerIdsFromBody(body).filter((partnerId) => !existingPartnerIds.has(partnerId));
+      if (structured && newPartnerIds.length) return NextResponse.json({ error: "أنشئ مراحل المشروع أولًا. لا يمكن إسناد العمل إلى الشريك من مستوى المشروع.", code: "PROJECT_EXECUTION_LOCKED" }, { status: 409 });
+      if (newPartnerIds.length && ["COMPLETED", "CANCELLED"].includes(policy.archivalStatus || existing.status)) return NextResponse.json({ error: "المشروع مغلق ولا يقبل إسنادات جديدة", code: "PROJECT_EXECUTION_LOCKED" }, { status: 409 });
+      if (newPartnerIds.length && await tx.partner.count({ where: { id: { in: newPartnerIds }, status: "ACTIVE", user: { isActive: true } } }) !== newPartnerIds.length) {
         return NextResponse.json({ error: "أحد الشركاء المحددين غير موجود أو غير نشط" }, { status: 404 });
       }
-    }
-
-    const updated = await db.$transaction(async (tx) => {
-      const clientProject = await tx.clientProject.update({
-        where: { id: existing.id },
-        data: {
-          title,
-          description: typeof body?.description === "string" ? body.description.trim() || null : null,
-          agreementDetails: typeof body?.agreementDetails === "string" ? body.agreementDetails.trim() || null : null,
-          financialPlan: typeof body?.financialPlan === "string" ? body.financialPlan.trim() || null : null,
-          currency,
-          stages: typeof body?.stages === "string" ? body.stages.trim() || null : null,
-          links: parsedLinks.links,
-          notes: typeof body?.notes === "string" ? body.notes.trim() || null : null,
-          status: projectStatus,
-          progress,
-          dueAt,
-        },
-      });
-
-      if (clientProject.status === "CANCELLED") {
-        const futureStages = await tx.projectStage.findMany({ where: { projectId: clientProject.id, status: { in: ["NOT_STARTED", "IN_PROGRESS"] } }, select: { id: true } });
-        for (const stage of futureStages) {
-          await tx.projectStage.update({ where: { id: stage.id }, data: { status: "CANCELLED", paymentStatus: "CANCELLED" } });
-          await syncStageReward(tx, stage.id);
-        }
-        await writeAdminAudit(tx, { actorId: access.userId, action: "PROJECT_CANCELLED", category: "SENSITIVE", entityType: "CLIENT_PROJECT", entityId: clientProject.id, entityLabel: clientProject.title, after: { cancelledFutureStages: futureStages.length } });
-      }
-
+      const clientProject = await tx.clientProject.update({ where: { id: existing.id }, data: {
+        title,
+        ...(typeof body.description === "string" ? { description: body.description.trim() || null } : {}),
+        ...(typeof body.agreementDetails === "string" ? { agreementDetails: body.agreementDetails.trim() || null } : {}),
+        ...(parsedLinks ? { links: parsedLinks.links } : {}),
+        ...(typeof body.notes === "string" ? { notes: body.notes.trim() || null } : {}),
+        ...(dueAt !== undefined ? { dueAt } : {}),
+        ...(policy.archivalStatus ? { status: policy.archivalStatus } : {}),
+      } });
       if (existing.partnerAssignments.length) {
-        await tx.partnerProject.updateMany({
-          where: { clientProjectId: existing.id },
-          data: {
-            title,
-            description: clientProject.description,
-            status: projectStatus === "PLANNING" ? "ASSIGNED" : projectStatus,
-            progress,
-            dueAt,
-          },
-        });
+        await tx.partnerProject.updateMany({ where: { clientProjectId: existing.id }, data: {
+          title, description: clientProject.description, dueAt: clientProject.dueAt,
+          ...(policy.archivalStatus ? { status: policy.archivalStatus } : {}),
+        } });
       }
-
       for (const partnerId of newPartnerIds) {
-        await tx.partnerProject.create({
-          data: {
-            partnerId,
-            clientProjectId: existing.id,
-            title,
-            description: clientProject.description,
-            status: projectStatus === "PLANNING" ? "ASSIGNED" : projectStatus,
-            progress,
-            feeCurrency: currency,
-            paymentStatus: "PENDING",
-            paidAt: null,
-            dueAt,
-          },
-        });
+        await tx.partnerProject.create({ data: {
+          partnerId, clientProjectId: existing.id, title, description: clientProject.description,
+          status: clientProject.status === "PLANNING" ? "ASSIGNED" : clientProject.status,
+          progress: clientProject.progress, feeCurrency: clientProject.currency, paymentStatus: "PENDING", paidAt: null, dueAt: clientProject.dueAt,
+        } });
+        await writeAdminAudit(tx, { actorId: access.userId, action: "PARTNER_PROJECT_ASSIGNED", category: "POSITIVE", entityType: "PARTNER", entityId: partnerId, entityLabel: title, after: { projectId: existing.id } });
       }
-
-      await tx.clientNotification.create({
-        data: {
-          clientId: existing.clientId,
-          title: "تم تحديث المشروع",
-          body: `${title} — الإنجاز ${progress}%`,
-          section: "projects",
-        },
-      });
-      await writeAdminAudit(tx, { actorId: access.userId, action: "PROJECT_UPDATED", category: "NORMAL", entityType: "CLIENT_PROJECT", entityId: existing.id, entityLabel: title, before: { title: existing.title, status: existing.status, progress: existing.progress, currency: existing.currency, dueAt: existing.dueAt?.toISOString() || null, partnerIds: [...existingPartnerIds] }, after: { title, status: projectStatus, progress, currency, dueAt: dueAt?.toISOString() || null, partnerIds: requestedPartnerIds } });
-      for (const assignedPartnerId of newPartnerIds) await writeAdminAudit(tx, { actorId: access.userId, action: "PARTNER_PROJECT_ASSIGNED", category: "POSITIVE", entityType: "PARTNER", entityId: assignedPartnerId, entityLabel: title, after: { projectId: existing.id } });
-      return clientProject;
+      await tx.clientNotification.create({ data: { clientId: existing.clientId, title: "تم تحديث المشروع", body: `${title} — الإنجاز ${clientProject.progress}%`, section: "projects" } });
+      await writeAdminAudit(tx, { actorId: access.userId, action: "PROJECT_UPDATED", category: policy.archivalStatus === "CANCELLED" ? "SENSITIVE" : "NORMAL", entityType: "CLIENT_PROJECT", entityId: existing.id, entityLabel: title, before: { title: existing.title, status: existing.status, partnerIds: [...existingPartnerIds] }, after: { title, status: clientProject.status, partnerIds: [...existingPartnerIds, ...newPartnerIds] } });
+      return NextResponse.json({ project: clientProject, assignmentsAdded: newPartnerIds.length });
     });
-
-    return NextResponse.json({ project: updated, assignmentsAdded: newPartnerIds.length });
   }
 
   if (body?.entity === "project") {
+    if (!hasTrustedOrigin(request)) return invalidOriginResponse();
     const access = await currentAdminAccess(request);
-    if (!access || !(access.isOwner || access.permissions.includes("projects"))) {
-      return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
-    }
+    if (!access || !(access.isOwner || access.permissions.includes("projects"))) return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
     const paymentError = legacyPartnerPaymentError(body);
     if (paymentError) return NextResponse.json({ error: paymentError, code: "LEGACY_PARTNER_PAYMENT_DISABLED" }, { status: 409 });
-
-    const clientId = typeof body?.clientId === "string" ? body.clientId.trim() : "";
-    const partnerIds = partnerIdsFromBody(body, id);
-    const title = typeof body?.title === "string" ? body.title.trim() : "";
-    if (!clientId) return NextResponse.json({ error: "العميل مطلوب" }, { status: 400 });
-    if (!title) return NextResponse.json({ error: "اسم المشروع مطلوب" }, { status: 400 });
-
-    const client = await db.user.findFirst({
-      where: clientAccessWhere(clientId),
-      select: { id: true },
-    });
-    if (!client) return NextResponse.json({ error: "العميل غير موجود" }, { status: 404 });
-
-    const projectStatus = typeof body?.projectStatus === "string" ? body.projectStatus : "ASSIGNED";
-    if (!["ASSIGNED", "IN_PROGRESS", "REVIEW", "COMPLETED", "ON_HOLD", "PLANNING", "CANCELLED"].includes(projectStatus)) {
-      return NextResponse.json({ error: "حالة المشروع غير صالحة" }, { status: 400 });
-    }
-
-    const progress = body?.progress === undefined ? 0 : Number(body.progress);
-    if (!Number.isInteger(progress) || progress < 0 || progress > 100) {
-      return NextResponse.json({ error: "نسبة التقدم يجب أن تكون بين 0 و100" }, { status: 400 });
-    }
-
-    const feeAmount =
-      body?.feeAmount === undefined || body?.feeAmount === null || body?.feeAmount === ""
-        ? null
-        : String(body.feeAmount).trim();
-    if (feeAmount && !/^\d{1,10}(\.\d{1,2})?$/.test(feeAmount)) {
-      return NextResponse.json({ error: "قيمة المستحقات غير صالحة" }, { status: 400 });
-    }
-
-    const feeCurrency = typeof body?.feeCurrency === "string" ? body.feeCurrency.trim().toUpperCase() : "USD";
-    if (!/^[A-Z]{3}$/.test(feeCurrency)) {
-      return NextResponse.json({ error: "رمز العملة غير صالح" }, { status: 400 });
-    }
-
-    const dueAt = body?.dueAt ? new Date(body.dueAt) : null;
-    if (dueAt && Number.isNaN(dueAt.getTime())) {
-      return NextResponse.json({ error: "موعد التسليم غير صالح" }, { status: 400 });
-    }
-
-    const clientStatus =
-      projectStatus === "ASSIGNED" || projectStatus === "PLANNING"
-        ? "PLANNING"
-        : projectStatus === "IN_PROGRESS"
-          ? "IN_PROGRESS"
-          : projectStatus === "REVIEW"
-            ? "REVIEW"
-            : projectStatus === "COMPLETED"
-              ? "COMPLETED"
-              : projectStatus === "CANCELLED"
-                ? "CANCELLED"
-                : "ON_HOLD";
-
-    let activePartners: Array<{ id: string }> = [];
-    if (partnerIds.length) {
-      activePartners = await db.partner.findMany({
-        where: { id: { in: partnerIds }, status: "ACTIVE" },
-        select: { id: true },
-      });
-      if (activePartners.length !== partnerIds.length) {
-        return NextResponse.json({ error: "أحد الشركاء المحددين غير موجود أو غير نشط" }, { status: 404 });
-      }
-    }
-
-    const created = await db.$transaction(async (tx) => {
-      const clientProject = await tx.clientProject.create({
-        data: {
-          clientId,
-          title,
-          description: typeof body.description === "string" ? body.description.trim() || null : null,
-          agreementDetails: typeof body.agreementDetails === "string" ? body.agreementDetails.trim() || null : null,
-          financialPlan: typeof body.financialPlan === "string" ? body.financialPlan.trim() || null : null,
-          currency: feeCurrency,
-          stages: typeof body.stages === "string" ? body.stages.trim() || null : null,
-          links: stringList(body.links),
-          notes: typeof body.notes === "string" ? body.notes.trim() || null : null,
-          status: clientStatus,
-          progress,
-          dueAt,
-        },
-      });
-
-      const partnerProjects = await Promise.all(activePartners.map((partner) =>
-        tx.partnerProject.create({
-            data: {
-              partnerId: partner.id,
-              clientProjectId: clientProject.id,
-              title,
-              description: typeof body.description === "string" ? body.description.trim() || null : null,
-              tasks: stringList(body.tasks),
-              deliverables: stringList(body.deliverables),
-              files: stringList(body.files),
-              updates: stringList(body.updates),
-              status: projectStatus === "PLANNING" ? "ASSIGNED" : projectStatus,
-              progress,
-              feeAmount,
-              feeCurrency,
-              paymentStatus: "PENDING",
-              paidAt: null,
-              dueAt,
-            },
-          }),
-      ));
-
-      await tx.clientNotification.create({
-        data: {
-          clientId,
-          title: "تمت إضافة مشروع جديد",
-          body: title,
-          section: "projects",
-        },
-      });
-
-      await writeAdminAudit(tx, { actorId: access.userId, action: "PROJECT_CREATED", category: "POSITIVE", entityType: "CLIENT_PROJECT", entityId: clientProject.id, entityLabel: title, after: { clientId, status: clientStatus, progress, partnerIds } });
-      for (const assignedPartnerId of partnerIds) await writeAdminAudit(tx, { actorId: access.userId, action: "PARTNER_PROJECT_ASSIGNED", category: "POSITIVE", entityType: "PARTNER", entityId: assignedPartnerId, entityLabel: title, after: { projectId: clientProject.id } });
-
-      return { clientProject, partnerProjects };
-    });
-
-    return NextResponse.json({ project: created.clientProject, assignments: created.partnerProjects }, { status: 201 });
+    // The old entry point may no longer create a separate unstructured project.
+    const headers = new Headers(request.headers);
+    headers.delete("content-length");
+    return createCanonicalProject(new NextRequest(new URL("/api/admin/projects", request.url), {
+      method: "POST", headers, body: JSON.stringify(body),
+    }));
   }
 
   if (entity === "referral") {

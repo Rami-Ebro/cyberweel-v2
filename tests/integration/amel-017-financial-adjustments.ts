@@ -27,11 +27,11 @@ const db=new PrismaClient();
 const owner={userId:"own",isOwner:true}, clerk={userId:"clerk",isOwner:false};
 let count=0;
 const pass=(label:string)=>{count++;console.log("PASS | "+label)};
-const post=(handler:(req:NextRequest)=>Promise<Response>,body:Record<string,unknown>,user="own",url="/api/admin/financial-adjustments",origin="http://localhost:3417")=>{
-  const cookie=user?PARTNER_SESSION_COOKIE+"="+createPartnerSession(user):"";
+const post=async (handler:(req:NextRequest)=>Promise<Response>,body:Record<string,unknown>,user="own",url="/api/admin/financial-adjustments",origin="http://localhost:3417")=>{
+  const cookie=user?PARTNER_SESSION_COOKIE+"="+await createPartnerSession(user,false,null):"";
   return handler(new NextRequest("http://localhost:3417"+url,{method:"POST",headers:{origin,"content-type":"application/json",cookie},body:JSON.stringify(body)}));
 };
-const get=(handler:(req:NextRequest)=>Promise<Response>,user="own")=>handler(new NextRequest("http://localhost:3417/api/test",{headers:{cookie:PARTNER_SESSION_COOKIE+"="+createPartnerSession(user)}}));
+const get=async (handler:(req:NextRequest)=>Promise<Response>,user="own")=>handler(new NextRequest("http://localhost:3417/api/test",{headers:{cookie:PARTNER_SESSION_COOKIE+"="+await createPartnerSession(user,false,null)}}));
 const action=async (body:Record<string,unknown>,status=200,user="own")=>{
   const response=await post(adjusting.POST,body,user);
   const json=await response.json();
@@ -133,7 +133,7 @@ async function tests(){
  assert.equal((await post(invoiceApi.POST,{action:"invoice",type:"RETURN",projectId:a.p.id,amount:"1"})).status,409);pass("legacy invoice creation bypass disabled");
  const old=await db.clientInvoice.findUniqueOrThrow({where:{number:"OLD-RETURN"}});
  assert.equal((await post(invoiceApi.POST,{action:"payment",invoiceId:old.id,paymentMethod:"QA",paymentReference:"QA",paidAt:date})).status,409);pass("legacy RETURN payment bypass disabled");
- const legacyRequest=new NextRequest("http://localhost:3417/api/admin/clients/"+a.c.id,{method:"POST",headers:{origin:"http://localhost:3417","content-type":"application/json",cookie:PARTNER_SESSION_COOKIE+"="+createPartnerSession(owner.userId)},body:JSON.stringify({action:"invoice",type:"RETURN",projectId:a.p.id,amount:"1"})});
+ const legacyRequest=new NextRequest("http://localhost:3417/api/admin/clients/"+a.c.id,{method:"POST",headers:{origin:"http://localhost:3417","content-type":"application/json",cookie:PARTNER_SESSION_COOKIE+"="+await createPartnerSession(owner.userId,false,null)},body:JSON.stringify({action:"invoice",type:"RETURN",projectId:a.p.id,amount:"1"})});
  assert.equal((await legacyClientApi.POST(legacyRequest,{params:Promise.resolve({clientId:a.c.id})})).status,409);pass("legacy client-detail invoice bypass disabled");
  assert.equal((await post(rewardApi.POST,{action:"stage_update",stageId:a.s.id,status:"PAID"})).status,409);pass("legacy rewards writer rejected");
  const ad=await (await get(rewardApi.GET)).json();assert.equal(ad.rewards.find((row:{id:string})=>row.id===b.reward.id).financial.recoveryDue,"15.00");pass("admin reward API exact recovery balance");

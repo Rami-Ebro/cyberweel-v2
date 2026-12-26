@@ -1,6 +1,7 @@
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { NextRequest, NextResponse } from "next/server";
 import { canAdmin } from "@/lib/admin-permissions";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import { db } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       request,
       body,
       onBeforeGenerateToken: async (pathname, clientPayload) => {
-        if (!(await canAdmin(request, "clients"))) throw new Error("غير مصرح");
+        if (!hasTrustedOrigin(request) || !(await canAdmin(request, "clients")) || !(await canAdmin(request, "files"))) throw new Error("غير مصرح");
         const payload = parsePayload(clientPayload);
         const extension = payload?.originalName.split(".").pop()?.toLowerCase() ?? "";
         if (!payload || payload.clientId !== clientId || payload.size <= 0 || payload.size > MAX_FILE_SIZE || !ALLOWED_EXTENSIONS.has(extension)) {

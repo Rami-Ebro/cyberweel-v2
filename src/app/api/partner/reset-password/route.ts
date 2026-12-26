@@ -40,20 +40,30 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "الرابط منتهي أو تم استخدامه مسبقًا" }, { status: 400 });
   }
 
-  await db.$transaction([
-    db.user.update({
-      where: { id: resetToken.userId },
-      data: { passwordHash: hashPassword(password) },
-    }),
-    db.passwordResetToken.update({
-      where: { id: resetToken.id },
-      data: { usedAt: new Date() },
-    }),
-    db.passwordResetToken.updateMany({
+  const passwordHash = hashPassword(password);
+  const reset = await db.$transaction(async (tx) => {
+    // Serialize all outstanding reset tokens for the same user. The conditional
+    // claim is re-evaluated after the lock, including concurrent requests.
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${resetToken.userId} FOR UPDATE`;
+    const user = await tx.user.findUnique({ where: { id: resetToken.userId }, select: { role: true } });
+    if (!user || !canUsePasswordAccess(user.role)) return false;
+    const now = new Date();
+    const claimed = await tx.passwordResetToken.updateMany({
+      where: { id: resetToken.id, userId: resetToken.userId, usedAt: null, expiresAt: { gt: now } },
+      data: { usedAt: now },
+    });
+    if (claimed.count !== 1) return false;
+    await tx.user.update({ where: { id: resetToken.userId }, data: { passwordHash } });
+    await tx.passwordResetToken.updateMany({
       where: { userId: resetToken.userId, id: { not: resetToken.id }, usedAt: null },
-      data: { usedAt: new Date() },
-    }),
-  ]);
+      data: { usedAt: now },
+    });
+    // Password binding invalidates all prior sessions even if a concurrent
+    // login inserts one using the previous credential snapshot.
+    await tx.authSession.deleteMany({ where: { userId: resetToken.userId } });
+    return true;
+  });
+  if (!reset) return NextResponse.json({ error: "الرابط منتهي أو تم استخدامه مسبقًا" }, { status: 400 });
 
   return NextResponse.json({ ok: true });
 }

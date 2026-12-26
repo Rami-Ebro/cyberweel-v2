@@ -9,11 +9,12 @@ import {
   normalizeEmail,
   phoneIdentityCandidates,
   readPartnerSession,
+  partnerSessionCookieOptions,
 } from "@/lib/partner-auth";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 
 async function currentUser(request: NextRequest) {
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return null;
 
   const user = await db.user.findUnique({
@@ -115,12 +116,15 @@ export async function PATCH(request: NextRequest) {
       select: { id: true, name: true, email: true, phone: true, role: true },
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
+      reauthenticate: Boolean(newPassword),
       account: {
         ...updated,
         email: updated.email.includes(".cyberweel.local") ? "" : updated.email,
       },
     });
+    if (newPassword) response.cookies.set(PARTNER_SESSION_COOKIE, "", { ...partnerSessionCookieOptions(), maxAge: 0 });
+    return response;
   } catch {
     return NextResponse.json({ error: "تعذر حفظ الإعدادات، وقد تكون بيانات الدخول مستخدمة مسبقًا" }, { status: 409 });
   }

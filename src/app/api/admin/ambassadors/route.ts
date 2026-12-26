@@ -169,7 +169,7 @@ export async function PATCH(request: NextRequest) {
   if (body?.entity === "invitation") {
     const id = typeof body.id === "string" ? body.id : "";
     const ambassador = await db.ambassador.findUnique({
-      where: { id }, include: { user: true },
+      where: { id }, select: { id: true, userId: true, status: true, user: { select: { email: true, isActive: true, preferredLanguage: true } } },
     });
     if (!ambassador) return NextResponse.json({ error: "حساب السفير غير موجود" }, { status: 404 });
     if (ambassador.status !== "ACTIVE" || !ambassador.user.isActive) {
@@ -269,11 +269,18 @@ export async function PATCH(request: NextRequest) {
   if (!body?.id || !["ACTIVE", "SUSPENDED"].includes(body.status)) {
     return NextResponse.json({ error: "INVALID_STATUS" }, { status: 400 });
   }
-  const ambassador = await db.ambassador.update({
-    where: { id: body.id },
-    data: { status: body.status, decisionNotes: notes || undefined },
-    include: { user: true },
+  const ambassador = await db.$transaction(async (tx) => {
+    const changed = await tx.ambassador.update({
+      where: { id: body.id },
+      data: { status: body.status, decisionNotes: notes || undefined },
+      select: { id: true, userId: true, status: true },
+    });
+    const user = await tx.user.update({
+      where: { id: changed.userId },
+      data: { isActive: body.status === "ACTIVE" },
+      select: { isActive: true },
+    });
+    return { id: changed.id, status: changed.status, user: { isActive: user.isActive } };
   });
-  await db.user.update({ where: { id: ambassador.userId }, data: { isActive: body.status === "ACTIVE" } });
   return NextResponse.json({ ambassador });
 }

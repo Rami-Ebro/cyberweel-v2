@@ -7,7 +7,7 @@ import { PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
 
 export default async function AccountLayout({ children }: { children: ReactNode }) {
   const cookieStore = await cookies();
-  const session = readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) redirect("/login?next=/account/settings");
 
   const user = await db.user.findUnique({

@@ -14,7 +14,7 @@ function safeName(value: string | null | undefined) {
 }
 
 async function currentPartnerId(request: NextRequest) {
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return null;
   const user = await db.user.findUnique({
     where: { id: session.userId },

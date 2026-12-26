@@ -3,12 +3,12 @@ import { MAX_ACCOUNT_PASSWORD_LENGTH, requireCurrentPasswordForSensitiveAccountC
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { AdminUserProfileError, validatedAdminUserProfile } from "@/lib/admin-user-profile";
 import { db } from "@/lib/db";
-import { hashPassword, normalizeEmail, PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
+import { hashPassword, normalizeEmail, PARTNER_SESSION_COOKIE, partnerSessionCookieOptions, readPartnerSession } from "@/lib/partner-auth";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
 
 async function currentAdmin(request: NextRequest) {
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return null;
   return db.user.findFirst({
     where: { id: session.userId, role: "ADMIN" },
@@ -91,7 +91,8 @@ export async function PATCH(request: NextRequest) {
         adminProfile: { select: { isOwner: true } },
       },
     });
-    return NextResponse.json({
+    const response = NextResponse.json({
+      reauthenticate: Boolean(newPassword),
       admin: {
         id: updated.id,
         name: updated.name,
@@ -102,6 +103,8 @@ export async function PATCH(request: NextRequest) {
         permissions: access.permissions,
       },
     });
+    if (newPassword) response.cookies.set(PARTNER_SESSION_COOKIE, "", { ...partnerSessionCookieOptions(), maxAge: 0 });
+    return response;
   } catch (error) {
     if (error instanceof AdminUserProfileError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: "تعذر حفظ بيانات الحساب" }, { status: 409 });

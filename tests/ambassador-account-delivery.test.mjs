@@ -49,9 +49,9 @@ test("ambassador acceptance carries the canonical account phone into the ambassa
 test("ambassador profile reuses the account phone and keeps account and ambassador phones synchronized", () => {
   assert.match(profileRouteSource, /phone: user\.phone \|\| user\.ambassador\?\.phone \|\| null/);
   assert.match(profileRouteSource, /phoneIdentityCandidates\(phone\)/);
-  assert.match(profileRouteSource, /db\.\$transaction\(\[/);
-  assert.match(profileRouteSource, /db\.user\.update\(\{ where: \{ id: user\.id \}, data: \{ phone \} \}\)/);
-  assert.match(profileRouteSource, /db\.ambassador\.update\(\{/);
+  assert.match(profileRouteSource, /db\.\$transaction\(async \(tx\) =>/);
+  assert.match(profileRouteSource, /tx\.user\.update\(\{ where: \{ id: current\.id \}, data: \{ phone \} \}\)/);
+  assert.match(profileRouteSource, /tx\.ambassador\.update\(\{/);
 });
 
 test("admin accepts ambassadors without entering or transmitting a password", () => {

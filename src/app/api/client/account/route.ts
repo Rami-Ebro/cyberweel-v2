@@ -1,12 +1,12 @@
 import { MAX_ACCOUNT_PASSWORD_LENGTH, requireCurrentPasswordForSensitiveAccountChange } from "@/lib/account-security";
 import { db } from "@/lib/db";
-import { hashPassword, normalizeEmail, PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
+import { hashPassword, normalizeEmail, PARTNER_SESSION_COOKIE, partnerSessionCookieOptions, readPartnerSession } from "@/lib/partner-auth";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
 import { clientAccessWhere } from "@/lib/user-identity";
 
 async function currentClient(request: NextRequest) {
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return null;
   return db.user.findFirst({
     where: clientAccessWhere(session.userId),
@@ -57,7 +57,9 @@ export async function PATCH(request: NextRequest) {
       },
       select: { id: true, name: true, email: true, createdAt: true },
     });
-    return NextResponse.json({ client: updated });
+    const response = NextResponse.json({ client: updated, reauthenticate: Boolean(newPassword) });
+    if (newPassword) response.cookies.set(PARTNER_SESSION_COOKIE, "", { ...partnerSessionCookieOptions(), maxAge: 0 });
+    return response;
   } catch {
     return NextResponse.json({ error: "تعذر حفظ الحساب، وقد يكون البريد مستخدمًا" }, { status: 409 });
   }
