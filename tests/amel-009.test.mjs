@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import ts from "typescript";
+import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server.js";
 
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -26,11 +27,14 @@ function fixture() {
       findMany: async () => [row],
     },
     ambassador: { findMany: async () => [] },
+    $transaction: async callback => callback(db),
   };
   const mod = { exports: {} };
   runInNewContext(ts.transpileModule(routeSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     module: mod, exports: mod.exports, console,
     require(name) {
+      if (name === "@prisma/client") return { Prisma };
+      if (name === "@/lib/stage-invoice-link") return { lockProject: async () => assert.fail("No project exists in this fixture") };
       if (name === "next/server") return { NextRequest, NextResponse };
       if (name === "@/lib/db") return { db };
       if (name === "@/lib/admin-permissions") return { currentAdminAccess: async () => ({ userId: "qa-admin", isOwner: true, permissions: [] }) };

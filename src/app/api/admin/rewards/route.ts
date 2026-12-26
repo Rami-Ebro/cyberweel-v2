@@ -10,6 +10,7 @@ import { writeAdminAudit } from "@/lib/admin-audit";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { lockProject, stageHasPaidInvoice } from "@/lib/stage-invoice-link";
 import { verifyPrivatePaymentProofBlob } from "@/lib/payment-proof-blob";
+import { rewardFinancialBalance, rewardFinancialPayload, parseRefundAmount } from "@/lib/refund-policy";
 
 const PAYMENT_PROOF_PREFIX = "PAYMENT_PROOF:";
 const ALLOWED_PAYMENT_PROOF_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "application/pdf"]);
@@ -75,6 +76,8 @@ function validPaymentProofUrl(value: string, rewardId: string) {
 }
 
 const rewardInclude = {
+  reversals: { select: { amount: true } },
+  recoveries: { select: { amount: true, status: true } },
   ambassador: { select: { id: true, payoutMethod: true, payoutDetails: true, user: { select: { name: true, email: true } } } },
   referral: { select: { id: true, name: true, email: true } },
   project: { select: { id: true, title: true, client: { select: { id: true, name: true, email: true } } } },
@@ -89,6 +92,7 @@ function rewardPayload(reward: RewardResult) {
     rate: money(reward.rate),
     baseAmount: money(reward.baseAmount),
     amount: money(reward.amount),
+    financial: rewardFinancialPayload(reward),
   };
 }
 
@@ -234,17 +238,25 @@ export async function POST(request: NextRequest) {
 
       const updated = await db.$transaction(async (tx) => {
         await lockProject(tx, reward.projectId);
-        const current = await tx.ambassadorReward.findUnique({ where: { id: reward.id }, include: { projectStage: true } });
+        const current = await tx.ambassadorReward.findUnique({ where: { id: reward.id }, include: { projectStage: true, reversals: true, recoveries: true } });
         if (!current || current.status !== reward.status || current.updatedAt.getTime() !== reward.updatedAt.getTime()) throw new Error("REWARD_CHANGED");
         if ((requested === "EARNED" || (requested === "PAID" && !updatingPaidProof)) &&
             !(current.projectStage.status === "COMPLETED" && current.projectStage.paymentStatus === "PAID" && current.projectStage.approvedAt &&
               await stageHasPaidInvoice(tx, current.projectId, current.projectStageId))) throw new Error("REWARD_INVOICE_NOT_PAID");
+        const financial = rewardFinancialBalance(current);
+        if (current.reversals.length && (requested==="CANCELLED" || updatingPaidProof)) throw new Error("REWARD_ADJUSTMENT_HISTORY_LOCKED");
+        if (requested === "PAID" && !updatingPaidProof) {
+          if (financial.payable.lte(0)) throw new Error("REWARD_NO_PAYABLE");
+          // After a refund, explicitly record the net amount actually paid, not the original commission.
+          if (financial.reversed.gt(0) && !parseRefundAmount(body?.paymentAmount).eq(financial.payable)) throw new Error("REWARD_NET_PAYMENT_MISMATCH");
+        }
         const claimed = await tx.ambassadorReward.updateMany({
           where: { id: reward.id, status: reward.status, updatedAt: reward.updatedAt },
           data: {
             status: requested,
             earnedAt: requested === "EARNED" ? reward.earnedAt || new Date() : reward.earnedAt,
             paidAt: requested === "PAID" ? paidAt : null,
+            ...(requested === "PAID" && !updatingPaidProof ? { settlementAmount: financial.payable } : {}),
             cancelledAt: requested === "CANCELLED" ? new Date() : null,
             cancelReason: requested === "CANCELLED" ? reason : null,
             adminNotes: requested === "PAID" && paymentProof ? paymentProofNotes(paymentProof) : notes || reward.adminNotes,
@@ -271,6 +283,7 @@ export async function POST(request: NextRequest) {
           after: {
             status: requested,
             amount: reward.amount.toString(),
+            settlementAmount: requested === "PAID" ? (updatingPaidProof ? (current.settlementAmount ?? current.amount).toString() : financial.payable.toString()) : null,
             currency: reward.currency,
             reason: reason || null,
             paymentMethod: paymentProof?.method || null,
@@ -303,6 +316,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: "الإجراء غير معروف" }, { status: 400 });
   } catch (error) {
+    if (error instanceof Error && error.message === "REWARD_ADJUSTMENT_HISTORY_LOCKED") return NextResponse.json({error:"سجل العمولة المصححة محفوظ، يلزم قيد مستقل للمراجعة."},{status:409});
+    if (error instanceof Error && ["REWARD_NO_PAYABLE", "REWARD_NET_PAYMENT_MISMATCH", "REFUND_INVALID_AMOUNT"].includes(error.message)) return NextResponse.json({ error: "يجب تسجيل صافي العمولة المستحقة بعد المرتجع بدقة؛ لا يوجد دفع إذا كان الصافي صفرًا." }, { status: 409 });
     if (error instanceof Error && error.message === "REWARD_CHANGED") return NextResponse.json({ error: "تغيّرت حالة المكافأة. حدّث الصفحة وأعد المحاولة." }, { status: 409 });
     if (error instanceof Error && error.message === "REWARD_INVOICE_NOT_PAID") return NextResponse.json({ error: "المرحلة يجب أن تكون مدفوعة ومكتملة ومعتمدة" }, { status: 409 });
     console.error("[admin-rewards] operation failed", error);

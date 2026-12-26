@@ -1,7 +1,8 @@
 import { db } from "@/lib/db";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import { lockProject } from "@/lib/stage-invoice-link";
 import { NextRequest, NextResponse } from "next/server";
 
 const REFERRAL_STATUSES = ["NEW", "CONTACTED", "INTERESTED", "AWAITING_RESPONSE", "NOT_INTERESTED", "CONVERTED"] as const;
@@ -19,11 +20,11 @@ function decimalInput(value: unknown, maxIntegerDigits = 10) {
   return new RegExp(`^\\d{1,${maxIntegerDigits}}(?:\\.\\d{1,2})?$`).test(normalized) ? normalized : undefined;
 }
 
-function netPaidAmount(invoices: Array<{ amount: unknown; type: string }>) {
-  return Math.max(0, invoices.reduce((sum, invoice) => {
-    const amount = Number(invoice.amount);
-    return sum + (invoice.type === "RETURN" ? -amount : amount);
-  }, 0));
+function netPaidAmount(invoices: Array<{ amount: Prisma.Decimal; type: string; refunds: Array<{amount: Prisma.Decimal; corrections:Array<{amount:Prisma.Decimal}>}> }>) {
+  return Prisma.Decimal.max(0,invoices.reduce((sum, invoice) => {
+    const collected=invoice.type === "RETURN" ? invoice.amount.negated() : invoice.amount;
+    return invoice.refunds.reduce((total,refund)=>refund.corrections.reduce((subtotal,correction)=>subtotal.add(correction.amount),total.sub(refund.amount)),sum.add(collected));
+  },new Prisma.Decimal(0))).toNumber();
 }
 
 function referralPayload(referral: ReferralResult) {
@@ -58,7 +59,7 @@ const referralInclude = {
       currency: true,
       invoices: {
         where: { status: "PAID" as const },
-        select: { amount: true, type: true },
+        select: { amount: true, type: true, refunds: { where: { status: "EXECUTED" }, select: { amount: true, corrections:{where:{status:"EXECUTED"},select:{amount:true}} } } },
       },
     },
   },
@@ -202,7 +203,13 @@ export async function PATCH(request: NextRequest) {
   const requestedCurrency = typeof body.commissionCurrency === "string" ? body.commissionCurrency.trim().toUpperCase() : projectCurrency;
   if (!/^[A-Z]{3}$/.test(requestedCurrency)) return NextResponse.json({ error: "INVALID_CURRENCY" }, { status: 400 });
 
-  const updated = await db.partnerReferral.update({
+  const updated = await db.$transaction(async tx => {
+    if (referral.clientProject) {
+      await lockProject(tx,referral.clientProject.id);
+      const historicalCommissionData = Boolean(referral.commissionType || referral.commissionAmount || referral.commissionRate || ["DUE","PAID"].includes(referral.commissionStatus));
+      if ((hasCommissionData || historicalCommissionData) && await tx.invoiceRefund.count({where:{originalInvoice:{projectId:referral.clientProject.id},status:{in:["APPROVED","EXECUTED"]}}})) return null;
+    }
+    return tx.partnerReferral.update({
     where: { id: referral.id },
     data: {
       status: body.status,
@@ -218,6 +225,7 @@ export async function PATCH(request: NextRequest) {
     },
     include: referralInclude,
   });
-
+  });
+  if (!updated) return NextResponse.json({error:"العمولات المرتبطة بالمرتجع تُدار من سجل التسوية المعتمد فقط."},{status:409});
   return NextResponse.json({ referral: referralPayload(updated) });
 }

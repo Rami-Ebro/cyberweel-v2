@@ -4,6 +4,7 @@ import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 
 import { FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ReceiptText, RefreshCw, X } from "lucide-react";
+import { FinancialAdjustmentPanel } from "@/components/admin/financial-adjustment-panel";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { DateText } from "@/components/ui/date-text";
 import { DateInput } from "@/components/ui/date-input";
@@ -25,6 +26,8 @@ type Client = { id: string; name: string | null; email: string; clientProjects: 
 type Invoice = {
   id: string;
   number: string;
+  stageId: string | null;
+  financial?: {collectedAmount:string;refundedAmount:string;netCollectedAmount:string};
   type: "STANDARD" | "RETURN";
   amount: number;
   currency: string;
@@ -208,7 +211,7 @@ export default function AdminInvoicesPage() {
 
               {selectedProject && <details open className="rounded-xl border border-[#D8D2C4] bg-[#F7F3EB] p-4 md:col-span-2"><summary className="cursor-pointer font-black">ملخص المشروع والاتفاق</summary><div className="mt-4 grid gap-3 sm:grid-cols-2"><ProjectFact label="المشروع" value={selectedProject.title} /><ProjectFact label="الحالة والتقدم" value={`${dashboardLabel(selectedProject.status, "حالة غير معروفة")} — ${selectedProject.progress}%`} /><ProjectFact label="الخطة المالية" value={selectedProject.financialPlan || "غير محددة"} /><ProjectFact label="مراحل المشروع" value={selectedProject.stages || "غير محددة"} /><ProjectFact label="تفاصيل الاتفاق" value={selectedProject.agreementDetails || "غير محددة"} /><ProjectFact label="موعد المشروع" value={<DateText value={selectedProject.dueAt} fallback="غير محدد" />} /></div></details>}
 
-              <label className="grid gap-2 font-bold">نوع المستند<select name="type" defaultValue="STANDARD" className="field font-normal"><option value="STANDARD">فاتورة</option><option value="RETURN">مرتجع</option></select></label>
+              <label className="grid gap-2 font-bold">نوع المستند<select name="type" defaultValue="STANDARD" className="field font-normal"><option value="STANDARD">فاتورة</option></select></label>
               <label className="grid gap-2 font-bold">الحالة<select name="status" defaultValue="DUE" className="field font-normal"><option value="DRAFT">مسودة</option><option value="DUE">مستحقة</option><option value="OVERDUE">متأخرة</option><option value="CANCELLED">ملغاة</option></select></label>
               <label className="grid gap-2 font-bold">المبلغ<input name="amount" type="number" min="0.01" step="0.01" required className="field font-normal" /></label>
               <label className="grid gap-2 font-bold">العملة<select key={selectedProject?.id || "currency"} name="currency" defaultValue={selectedProject?.currency || "USD"} className="field font-normal">{["USD", "EUR", "SYP", "TRY"].map((currency) => <option key={currency}>{currency}</option>)}</select></label>
@@ -242,8 +245,8 @@ export default function AdminInvoicesPage() {
                   <td className="p-2.5 whitespace-nowrap"><DateText value={invoice.createdAt} /></td>
                   <td className="p-2.5 truncate" title={invoice.project.client.name || invoice.project.client.email}>{invoice.project.client.name || invoice.project.client.email}</td>
                   <td className="p-2.5 truncate" title={invoice.project.title}>{invoice.project.title}</td>
-                  <td className="p-2.5 whitespace-nowrap font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}</td>
-                  <td className="p-2.5"><div className="flex flex-wrap items-center gap-1.5"><span className={`whitespace-nowrap rounded-full px-2.5 py-1 font-black ${invoice.status === "PAID" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200" : "bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:text-rose-200"}`}>{statusLabels[invoice.status] || dashboardLabel(invoice.status, "حالة غير معروفة")}</span>{invoice.status !== "PAID" && invoice.status !== "CANCELLED" && <button type="button" onClick={() => { setError(""); setMessage(""); setPaymentInvoice(invoice); }} disabled={saving} className="whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-black text-emerald-800 disabled:opacity-40 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">تسجيل مدفوعة</button>}</div></td>
+                  <td className="p-2.5 whitespace-nowrap font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}{invoice.financial&&Number(invoice.financial.refundedAmount)>0&&<span className="block text-xs">{lang==="en"?"Refunded / net":"مرتجع / صافي"}: {invoice.financial.refundedAmount} / {invoice.financial.netCollectedAmount}</span>}</td>
+                  <td className="p-2.5"><div className="flex flex-wrap items-center gap-1.5"><span className={`whitespace-nowrap rounded-full px-2.5 py-1 font-black ${invoice.status === "PAID" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200" : "bg-rose-100 text-rose-800 dark:bg-rose-950/50 dark:text-rose-200"}`}>{statusLabels[invoice.status] || dashboardLabel(invoice.status, "حالة غير معروفة")}</span>{invoice.type !== "RETURN" && invoice.status !== "PAID" && invoice.status !== "CANCELLED" && <button type="button" onClick={() => { setError(""); setMessage(""); setPaymentInvoice(invoice); }} disabled={saving} className="whitespace-nowrap rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-black text-emerald-800 disabled:opacity-40 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">تسجيل مدفوعة</button>}</div></td>
                   <td className="p-2.5 whitespace-nowrap"><DateText value={invoice.dueAt} /></td>
                   <td className="p-2.5 whitespace-nowrap"><DateText value={invoice.paidAt} /></td>
                 </tr>)}</tbody>
@@ -259,11 +262,11 @@ export default function AdminInvoicesPage() {
                 <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                   <div><dt className="text-xs font-bold text-slate-500">العميل</dt><dd className="mt-1 break-words font-black">{invoice.project.client.name || invoice.project.client.email}</dd></div>
                   <div><dt className="text-xs font-bold text-slate-500">المشروع</dt><dd className="mt-1 break-words font-black">{invoice.project.title}</dd></div>
-                  <div><dt className="text-xs font-bold text-slate-500">المبلغ</dt><dd className="mt-1 font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}</dd></div>
+                  <div><dt className="text-xs font-bold text-slate-500">المبلغ</dt><dd className="mt-1 font-black">{invoice.amount.toLocaleString(lang === "en" ? "en-US" : "ar")} {invoice.currency}{invoice.financial&&Number(invoice.financial.refundedAmount)>0&&<span className="block text-xs">{lang==="en"?"Refunded / net":"مرتجع / صافي"}: {invoice.financial.refundedAmount} / {invoice.financial.netCollectedAmount}</span>}</dd></div>
                   <div><dt className="text-xs font-bold text-slate-500">الاستحقاق</dt><dd className="mt-1 font-bold"><DateText value={invoice.dueAt} /></dd></div>
                   <div><dt className="text-xs font-bold text-slate-500">الدفع</dt><dd className="mt-1 font-bold"><DateText value={invoice.paidAt} /></dd></div>
                 </dl>
-                {invoice.status !== "PAID" && invoice.status !== "CANCELLED" && <button type="button" onClick={() => { setError(""); setMessage(""); setPaymentInvoice(invoice); }} disabled={saving} className="mt-4 w-full rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 font-black text-emerald-800 disabled:opacity-40 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">تسجيل مدفوعة</button>}
+                {invoice.type !== "RETURN" && invoice.status !== "PAID" && invoice.status !== "CANCELLED" && <button type="button" onClick={() => { setError(""); setMessage(""); setPaymentInvoice(invoice); }} disabled={saving} className="mt-4 w-full rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 font-black text-emerald-800 disabled:opacity-40 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">تسجيل مدفوعة</button>}
               </article>)}
             </div>
             {!loading && !filteredInvoices.length && <p className="p-8 text-center text-slate-500">لا توجد فواتير مطابقة.</p>}
@@ -304,6 +307,8 @@ export default function AdminInvoicesPage() {
         )}
 
       <style jsx global>{`.field{width:100%;border-radius:.75rem;border:1px solid #d8d2c4;padding:.75rem 1rem;background:white}[data-admin-shell-root="true"].dark .field{border-color:#334155;background:#0f172a;color:#f8fafc;color-scheme:dark}[data-admin-shell-root="true"].dark .field::placeholder{color:#94a3b8}[data-admin-shell-root="true"].dark select.field option{background:#0f172a;color:#f8fafc}`}</style>
+      <FinancialAdjustmentPanel kind="refund" sources={invoices.filter(i=>i.type==="STANDARD"&&i.stageId&&i.status==="PAID"&&Number(i.financial?.netCollectedAmount??i.amount)>0).map(i=>({id:i.id,label:i.number,amount:i.financial?.netCollectedAmount??String(i.amount),currency:i.currency}))} onChanged={()=>void load()}/>
+      <FinancialAdjustmentPanel kind="correction" sources={[]} onChanged={()=>void load()}/>
     </AdminShell>
   );
 }

@@ -106,6 +106,13 @@ enum ClientInvoiceStatus {
   CANCELLED
 }
 
+enum FinancialAdjustmentStatus {
+  DRAFT
+  APPROVED
+  EXECUTED
+  CANCELLED
+}
+
 enum ClientInvoiceType {
   STANDARD
   RETURN
@@ -543,6 +550,10 @@ model AmbassadorReward {
   createdAt      DateTime               @default(now())
   updatedAt      DateTime               @updatedAt
 
+  settlementAmount Decimal? @db.Decimal(12, 2)
+  reversals CommissionReversal[]
+  recoveries CommissionRecovery[]
+
   @@unique([ambassadorId, projectStageId])
   @@index([ambassadorId, status])
   @@index([projectId])
@@ -600,6 +611,8 @@ model ClientInvoice {
   paidAt    DateTime?
   createdAt DateTime            @default(now())
   updatedAt DateTime            @updatedAt
+
+  refunds InvoiceRefund[]
 
   @@index([projectId])
   @@index([type])
@@ -672,4 +685,104 @@ model SmartLinkScan {
 
   @@index([smartLinkId])
   @@index([scannedAt])
+}
+
+// Refund and recovery records are evidence-only. No banking integration.
+model InvoiceRefund {
+  id String @id @default(cuid())
+  originalInvoiceId String
+  originalInvoice ClientInvoice @relation(fields: [originalInvoiceId], references: [id], onDelete: Restrict)
+  requestKey String @unique
+  reference String? @unique
+  amount Decimal @db.Decimal(12, 2)
+  currency String
+  reason String
+  evidence String?
+  status FinancialAdjustmentStatus @default(DRAFT)
+  createdById String
+  approvedById String?
+  executedById String?
+  cancelledById String?
+  approvedAt DateTime?
+  executedAt DateTime?
+  cancelledAt DateTime?
+  cancellationReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  reversals CommissionReversal[]
+  corrections RefundCorrection[]
+
+  @@index([originalInvoiceId, status])
+}
+
+model CommissionReversal {
+  id String @id @default(cuid())
+  refundId String
+  refund InvoiceRefund @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  correctionId String?
+  correction RefundCorrection? @relation(fields: [correctionId], references: [id], onDelete: Restrict)
+  rewardId String
+  reward AmbassadorReward @relation(fields: [rewardId], references: [id], onDelete: Restrict)
+  rewardStatus AmbassadorRewardStatus
+  amount Decimal @db.Decimal(12, 2)
+  currency String
+  lockedRate Decimal @db.Decimal(5, 2)
+  cumulativeRefund Decimal @db.Decimal(12, 2)
+  netReward Decimal @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  @@unique([refundId, rewardId, correctionId])
+  @@unique([correctionId, rewardId])
+  @@index([rewardId])
+}
+
+model CommissionRecovery {
+  id String @id @default(cuid())
+  rewardId String
+  reward AmbassadorReward @relation(fields: [rewardId], references: [id], onDelete: Restrict)
+  requestKey String @unique
+  reference String? @unique
+  amount Decimal @db.Decimal(12, 2)
+  currency String
+  reason String
+  evidence String?
+  status FinancialAdjustmentStatus @default(DRAFT)
+  createdById String
+  approvedById String?
+  executedById String?
+  cancelledById String?
+  approvedAt DateTime?
+  executedAt DateTime?
+  cancelledAt DateTime?
+  cancellationReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([rewardId, status])
+}
+
+model RefundCorrection {
+  id String @id @default(cuid())
+  refundId String
+  refund InvoiceRefund @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  requestKey String @unique
+  reference String? @unique
+  amount Decimal @db.Decimal(12, 2)
+  currency String
+  reason String
+  evidence String?
+  status FinancialAdjustmentStatus @default(DRAFT)
+  createdById String
+  approvedById String?
+  executedById String?
+  cancelledById String?
+  approvedAt DateTime?
+  executedAt DateTime?
+  cancelledAt DateTime?
+  cancellationReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  reversals CommissionReversal[]
+
+  @@index([refundId, status])
 }

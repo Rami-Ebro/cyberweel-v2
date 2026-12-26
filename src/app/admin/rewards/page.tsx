@@ -4,6 +4,7 @@ import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 
 import { FormEvent, Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { BadgeDollarSign, RefreshCw, Search } from "lucide-react";
+import { FinancialAdjustmentPanel } from "@/components/admin/financial-adjustment-panel";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { DateText } from "@/components/ui/date-text";
 import { dashboardErrorMessage } from "@/lib/dashboard-labels";
@@ -23,6 +24,7 @@ type Reward = {
   rate: string;
   baseAmount: string;
   amount: string;
+  financial?: {hasAdjustments:boolean;creditDue:string;grossAmount:string;reversedAmount:string;netAmount:string;settledAmount:string;recoveredAmount:string;recoveryDue:string;retainedAmount:string;payableAmount:string};
   currency: string;
   status: RewardStatus;
   earnedAt: string | null;
@@ -276,6 +278,7 @@ export default function AdminRewardsPage() {
       paymentMethod: data.get("paymentMethod"),
       paymentReference: data.get("paymentReference"),
       paymentDate: data.get("paymentDate"),
+      paymentAmount: data.get("paymentAmount"),
       adminNotes: data.get("adminNotes"),
       paymentAttachmentUrl: attachmentUrl,
       paymentAttachmentName: attachmentName,
@@ -313,39 +316,26 @@ export default function AdminRewardsPage() {
   const accountSummary = useMemo(() => {
     const map = new Map<string, AccountSummary>();
 
-    for (const project of qualifiedProjects) {
-      const rate = Number(project.ambassadorRewardRate || 0);
-      const planned = plannedProjectAmount(project);
-      if (!Number.isFinite(rate) || rate <= 0 || !Number.isFinite(planned) || planned <= 0) continue;
-      const currency = project.currency.toUpperCase();
-      const row = map.get(currency) || { currency, total: 0, remaining: 0, earned: 0, paid: 0 };
-      row.total += planned * rate / 100;
-      map.set(currency, row);
-    }
-
     for (const reward of selectedRewards) {
-      const value = Number(reward.amount);
+      if (reward.status === "CANCELLED") continue;
+      const value = Number(reward.status==="PAID"?reward.financial?.retainedAmount??reward.amount:reward.financial?.netAmount??reward.amount);
       if (!Number.isFinite(value)) continue;
-      const currency = reward.currency.toUpperCase();
-      const row = map.get(currency) || { currency, total: 0, remaining: 0, earned: 0, paid: 0 };
-      if (reward.status === "EARNED") row.earned += value;
-      if (reward.status === "PAID") row.paid += value;
-      if (!row.total && reward.status !== "CANCELLED") row.total += value;
-      map.set(currency, row);
-    }
-
-    for (const row of map.values()) {
-      row.total = Math.max(row.total, row.earned + row.paid);
-      row.remaining = Math.max(0, row.total - row.earned - row.paid);
+      const currency=reward.currency.toUpperCase();
+      const row=map.get(currency)||{currency,total:0,remaining:0,earned:0,paid:0};
+      if(reward.status==="EXPECTED")row.remaining+=value;
+      if(reward.status==="EARNED")row.earned+=value;
+      if(reward.status==="PAID")row.paid+=value;
+      row.total+=value;
+      map.set(currency,row);
     }
     return [...map.values()];
-  }, [qualifiedProjects, selectedRewards]);
+  }, [selectedRewards]);
 
   const quickCards = [
     { key: "total", label: "إجمالي المكافأة" },
     { key: "remaining", label: "متبقية متوقعة" },
     { key: "earned", label: "بانتظار الدفع" },
-    { key: "paid", label: "مدفوعة" },
+    { key: "paid", label: lang==="en"?"Net retained payments":"صافي المدفوع بعد الاسترداد" },
   ] as const;
 
   return <AdminShell active="rewards" title="مكافآت السفراء" description="المراحل تأتي من بيانات المشروع؛ هنا نتابع المتوقع وما ينتظر الدفع وما تم دفعه.">
@@ -392,10 +382,11 @@ export default function AdminRewardsPage() {
         const canEditProof = reward.status === "PAID";
         const proofHref = `/api/rewards/${reward.id}/payment-proof`;
         return <Fragment key={reward.id}>
-          <tr className="border-t border-slate-100"><td className="p-3 font-black">{reward.ambassador.user.name || reward.ambassador.user.email}</td><td className="p-3">{reward.project.client.name || reward.project.client.email}</td><td className="p-3"><strong>{reward.project.title}</strong><span className="block text-slate-500">{reward.projectStage.name}</span></td><td className="p-3">{amount(reward.baseAmount, reward.currency)}</td><td className="p-3">{reward.rate}%</td><td className="p-3 font-black">{amount(reward.amount, reward.currency)}</td><td className="p-3"><span className={`rounded-full px-3 py-1 text-xs font-black ${statusStyles[reward.status]}`}>{statusLabels[reward.status]}</span>{reward.earnedAt && <span className="mt-1 block text-xs text-slate-500"><DateText value={reward.earnedAt} /></span>}{reward.paidAt && <span className="block text-xs text-slate-500">دُفعت <DateText value={reward.paidAt} /></span>}</td><td className="p-3">{proof ? <div className="space-y-1 text-xs"><strong className="block text-slate-900">{proof.method}</strong><span dir="ltr" className="block text-right text-slate-600 [unicode-bidi:isolate]">{proof.reference}</span><span className="block text-slate-500"><DateText value={proof.paidAt} /></span>{proof.attachmentUrl && <a href={proofHref} target="_blank" rel="noreferrer" className="block font-black text-sky-700 underline">عرض المرفق{proof.attachmentName ? ` — ${proof.attachmentName}` : ""}</a>}{proof.note && <span className="block text-slate-500">{proof.note}</span>}</div> : reward.status === "PAID" ? <span className="font-bold text-rose-700">لم يُسجل إثبات الدفع</span> : <span className="text-slate-500">{reward.ambassador.payoutMethod || "غير مسجلة"}</span>}</td><td className="p-3"><div className="flex flex-wrap gap-2">{reward.status === "EXPECTED" && <span className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">بانتظار اكتمال المرحلة والدفع والاعتماد</span>}{reward.status === "EARNED" && <button type="button" onClick={() => setPayingRewardId(reward.id)} className="rounded-lg bg-sky-100 px-3 py-2 font-bold text-sky-800">تسجيل الدفع</button>}{canEditProof && <button type="button" onClick={() => setPayingRewardId(reward.id)} className="rounded-lg bg-amber-100 px-3 py-2 font-bold text-amber-900">{proof ? "تعديل الإثبات" : "إضافة إثبات الدفع"}</button>}{reward.status !== "PAID" && reward.status !== "CANCELLED" && <button type="button" onClick={() => void cancelReward(reward)} className="rounded-lg bg-rose-100 px-3 py-2 font-bold text-rose-800">إلغاء</button>}</div></td></tr>
-          {payingRewardId === reward.id && <tr className="border-t border-sky-100 bg-sky-50/50"><td colSpan={9} className="p-4"><form onSubmit={(event) => void submitPayment(event, reward)} className="grid gap-3 md:grid-cols-4"><label className="grid gap-2 font-bold">وسيلة الدفع<input name="paymentMethod" required maxLength={120} defaultValue={proof?.method || reward.ambassador.payoutMethod || ""} placeholder="مثال: شام كاش / تحويل بنكي" className="field bg-white font-normal" /></label><label className="grid gap-2 font-bold">مرجع العملية<input name="paymentReference" required maxLength={180} defaultValue={proof?.reference || ""} placeholder="رقم الحوالة أو مرجع التحويل" className="field bg-white font-normal" /></label><label className="grid gap-2 font-bold">تاريخ الدفع<input name="paymentDate" type="date" required defaultValue={(proof?.paidAt || reward.paidAt || new Date().toISOString()).slice(0, 10)} className="field bg-white font-normal" /></label><label className="grid gap-2 font-bold">ملاحظة — اختياري<input name="adminNotes" maxLength={2000} defaultValue={proof?.note || ""} className="field bg-white font-normal" /></label><label className="grid gap-2 font-bold md:col-span-4">مرفق إثبات الدفع — مطلوب<input name="paymentAttachment" type="file" required={!proof?.attachmentUrl} accept="image/png,image/jpeg,image/webp,application/pdf" className="field bg-white font-normal" /><span className="text-xs font-normal text-slate-500">صورة إشعار أو إيصال بصيغة PNG/JPG/WebP أو PDF، بحد أقصى 4 MB. لا يمكن تحويل المكافأة إلى مدفوعة بدونه.</span>{proof?.attachmentUrl && <a href={proofHref} target="_blank" rel="noreferrer" className="w-fit text-xs font-black text-sky-700 underline">المرفق الحالي: {proof.attachmentName || "عرض المرفق"}</a>}</label><div className="flex gap-2 md:col-span-4"><button disabled={busy === reward.id} className="rounded-xl bg-sky-700 px-5 py-2.5 font-black text-white disabled:opacity-50">{busy === reward.id ? "جارٍ الحفظ..." : "تأكيد إثبات الدفع"}</button><button type="button" disabled={busy === reward.id} onClick={() => setPayingRewardId(null)} className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 font-black disabled:opacity-50">إلغاء</button></div></form></td></tr>}
+          <tr className="border-t border-slate-100"><td className="p-3 font-black">{reward.ambassador.user.name || reward.ambassador.user.email}</td><td className="p-3">{reward.project.client.name || reward.project.client.email}</td><td className="p-3"><strong>{reward.project.title}</strong><span className="block text-slate-500">{reward.projectStage.name}</span></td><td className="p-3">{amount(reward.baseAmount, reward.currency)}</td><td className="p-3">{reward.rate}%</td><td className="p-3 font-black">{amount(reward.amount, reward.currency)}{reward.financial&&reward.financial.hasAdjustments&&<span className="block text-xs">{lang==="en"?"Net / recovery due":"صافي / استرداد قيد المراجعة"}: {reward.financial.netAmount} / {reward.financial.recoveryDue}<span className="block">{lang==="en"?"Settled / recovered":"مدفوع أصلًا / مسترد"}: {reward.financial.settledAmount} / {reward.financial.recoveredAmount}</span>{Number(reward.financial.creditDue)>0&&<span className="block">{lang==="en"?"Manual credit review":"رصيد دائن للمراجعة اليدوية"}: {reward.financial.creditDue}</span>}</span>}</td><td className="p-3"><span className={`rounded-full px-3 py-1 text-xs font-black ${statusStyles[reward.status]}`}>{statusLabels[reward.status]}</span>{reward.earnedAt && <span className="mt-1 block text-xs text-slate-500"><DateText value={reward.earnedAt} /></span>}{reward.paidAt && <span className="block text-xs text-slate-500">دُفعت <DateText value={reward.paidAt} /></span>}</td><td className="p-3">{proof ? <div className="space-y-1 text-xs"><strong className="block text-slate-900">{proof.method}</strong><span dir="ltr" className="block text-right text-slate-600 [unicode-bidi:isolate]">{proof.reference}</span><span className="block text-slate-500"><DateText value={proof.paidAt} /></span>{proof.attachmentUrl && <a href={proofHref} target="_blank" rel="noreferrer" className="block font-black text-sky-700 underline">عرض المرفق{proof.attachmentName ? ` — ${proof.attachmentName}` : ""}</a>}{proof.note && <span className="block text-slate-500">{proof.note}</span>}</div> : reward.status === "PAID" ? <span className="font-bold text-rose-700">لم يُسجل إثبات الدفع</span> : <span className="text-slate-500">{reward.ambassador.payoutMethod || "غير مسجلة"}</span>}</td><td className="p-3"><div className="flex flex-wrap gap-2">{reward.status === "EXPECTED" && <span className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800">بانتظار اكتمال المرحلة والدفع والاعتماد</span>}{reward.status === "EARNED" && Number(reward.financial?.payableAmount??reward.amount)>0 && <button type="button" onClick={() => setPayingRewardId(reward.id)} className="rounded-lg bg-sky-100 px-3 py-2 font-bold text-sky-800">تسجيل الدفع</button>}{canEditProof && !reward.financial?.hasAdjustments && <button type="button" onClick={() => setPayingRewardId(reward.id)} className="rounded-lg bg-amber-100 px-3 py-2 font-bold text-amber-900">{proof ? "تعديل الإثبات" : "إضافة إثبات الدفع"}</button>}{reward.status !== "PAID" && reward.status !== "CANCELLED" && !reward.financial?.hasAdjustments && <button type="button" onClick={() => void cancelReward(reward)} className="rounded-lg bg-rose-100 px-3 py-2 font-bold text-rose-800">إلغاء</button>}</div></td></tr>
+          {payingRewardId === reward.id && <tr className="border-t border-sky-100 bg-sky-50/50"><td colSpan={9} className="p-4"><form onSubmit={(event) => void submitPayment(event, reward)} className="grid gap-3 md:grid-cols-4">{reward.status==="EARNED"&&reward.financial&&Number(reward.financial.reversedAmount)>0&&<label className="grid gap-2 font-bold">{lang==="en"?"Actual net amount paid":"صافي العمولة المدفوعة فعليًا"}<input name="paymentAmount" type="number" min="0.01" step="0.01" required defaultValue={reward.financial.payableAmount} className="field"/></label>}<label className="grid gap-2 font-bold">وسيلة الدفع<input name="paymentMethod" required maxLength={120} defaultValue={proof?.method || reward.ambassador.payoutMethod || ""} placeholder="مثال: شام كاش / تحويل بنكي" className="field bg-white font-normal" /></label><label className="grid gap-2 font-bold">مرجع العملية<input name="paymentReference" required maxLength={180} defaultValue={proof?.reference || ""} placeholder="رقم الحوالة أو مرجع التحويل" className="field bg-white font-normal" /></label><label className="grid gap-2 font-bold">تاريخ الدفع<input name="paymentDate" type="date" required defaultValue={(proof?.paidAt || reward.paidAt || new Date().toISOString()).slice(0, 10)} className="field bg-white font-normal" /></label><label className="grid gap-2 font-bold">ملاحظة — اختياري<input name="adminNotes" maxLength={2000} defaultValue={proof?.note || ""} className="field bg-white font-normal" /></label><label className="grid gap-2 font-bold md:col-span-4">مرفق إثبات الدفع — مطلوب<input name="paymentAttachment" type="file" required={!proof?.attachmentUrl} accept="image/png,image/jpeg,image/webp,application/pdf" className="field bg-white font-normal" /><span className="text-xs font-normal text-slate-500">صورة إشعار أو إيصال بصيغة PNG/JPG/WebP أو PDF، بحد أقصى 4 MB. لا يمكن تحويل المكافأة إلى مدفوعة بدونه.</span>{proof?.attachmentUrl && <a href={proofHref} target="_blank" rel="noreferrer" className="w-fit text-xs font-black text-sky-700 underline">المرفق الحالي: {proof.attachmentName || "عرض المرفق"}</a>}</label><div className="flex gap-2 md:col-span-4"><button disabled={busy === reward.id} className="rounded-xl bg-sky-700 px-5 py-2.5 font-black text-white disabled:opacity-50">{busy === reward.id ? "جارٍ الحفظ..." : "تأكيد إثبات الدفع"}</button><button type="button" disabled={busy === reward.id} onClick={() => setPayingRewardId(null)} className="rounded-xl border border-slate-300 bg-white px-5 py-2.5 font-black disabled:opacity-50">إلغاء</button></div></form></td></tr>}
         </Fragment>;
       })}</tbody></table>{!filtered.length && <p className="p-10 text-center text-slate-500">{qualifiedProjects.length ? "لا توجد مكافآت مالية مطابقة للفلاتر الحالية." : "لا توجد مكافآت مطابقة."}</p>}</div></section>
     </>}
+    <FinancialAdjustmentPanel kind="recovery" sources={rewards.filter(r=>r.status==="PAID"&&Number(r.financial?.recoveryDue??0)>0).map(r=>({id:r.id,label:r.project.title+" — "+r.projectStage.name,amount:r.financial!.recoveryDue,currency:r.currency}))} onChanged={()=>void load()}/>
   </AdminShell>;
 }

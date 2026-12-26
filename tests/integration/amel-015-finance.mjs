@@ -118,13 +118,10 @@ try {
  const settleRace=await Promise.all([raw('/api/admin/rewards',settle2),raw('/api/admin/rewards',settle2)]);
  const auditRace=await db.adminAuditLog.count({where:{entityId:secondReward.id,action:'AMBASSADOR_REWARD_PAID'}});
  check('Concurrent reward settlement exactly once',auditRace===1&&settleRace.some(x=>x.status===200)&&settleRace.every(x=>[200,409].includes(x.status)),{http:settleRace.map(x=>x.status),settlementAuditCount:auditRace,amount:String((await db.ambassadorReward.findUnique({where:{id:secondReward.id}})).amount)});
- // Return invoice after settlement: observe retained rewards; policy requires explicit business decision.
- const returned=await req('/api/admin/invoices',{action:'invoice',projectId:p.id,type:'RETURN',amount:1000,currency:'USD',status:'DUE'},a,201,'POST','Create synthetic full return invoice');
- await pay(returned.body.invoice.id,a,'QA-RETURN-1');
- const returnedInvoices=await db.clientInvoice.findMany({where:{projectId:p.id,status:'PAID'}});
- const net=returnedInvoices.reduce((n,i)=>n+(i.type==='RETURN'?-1:1)*Number(i.amount),0);
- const kept=await rewardRows(p.id);
- console.log('OBSERVATION | Return and rewards | '+JSON.stringify({netPaid:net,rewards:kept.map(r=>({status:r.status,amount:String(r.amount)})),policy:'No refund/clawback defined in requested scope; verify business rule'}));
+ // AMEL-017 retires the legacy RETURN path. Its separate integration suite
+ // exercises the linked, approved refund, reversal and compensating correction lifecycle.
+ await req('/api/admin/invoices',{action:'invoice',projectId:p.id,type:'RETURN',amount:1000,currency:'USD',status:'DUE'},a,409,'POST','Legacy return invoice bypass rejected');
+ check('Legacy return cannot affect commercial balances',await db.clientInvoice.count({where:{projectId:p.id,type:'RETURN'}})===0,{returns:0});
  // Independent project: race on issuing stage two.
  const d3=clientData(3);const ref3=(await req('/api/ambassador/dashboard',d3,b,201,'POST','Create third test referral')).body.referral;await approve(ref3.id,a);
  const c3=(await conversion(d3,ref3.id,a)).body.client;

@@ -69,7 +69,7 @@ test("settlement transition remains atomic, retired writers cannot set stage pay
 
 test("cancelled amounts are not included in expected, earned, or paid ledger totals", () => {
   const dashboard = source("src/app/api/ambassador/dashboard/route.ts");
-  assert.match(dashboard, /reward\.status === "EXPECTED"\) summary\.expected = summary\.expected\.add\(reward\.amount\)/);
+  assert.match(dashboard, /reward\.status === "EXPECTED"\) summary\.expected = summary\.expected\.add\(balance\.net\)/);
   assert.match(dashboard, /summary\.total = summary\.expected\.add\(summary\.earned\)\.add\(summary\.paid\)/);
   assert.doesNotMatch(dashboard, /plannedProjectAmount\(/);
 });

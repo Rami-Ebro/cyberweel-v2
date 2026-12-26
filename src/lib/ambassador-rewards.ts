@@ -3,7 +3,7 @@ import { stageHasPaidInvoice } from "./stage-invoice-link";
 
 type RewardClient = Pick<
   Prisma.TransactionClient,
-  "clientProject" | "projectStage" | "ambassadorReward" | "clientInvoice"
+  "clientProject" | "projectStage" | "ambassadorReward" | "clientInvoice" | "commissionReversal" | "invoiceRefund"
 >;
 
 export const DEFAULT_AMBASSADOR_REWARD_LEVELS = [
@@ -88,6 +88,7 @@ export async function syncStageReward(tx: RewardClient, stageId: string) {
     await stageHasPaidInvoice(tx, stage.project.id, stage.id);
 
   if (!existing) {
+    if (await tx.invoiceRefund.count({ where: { originalInvoice: { stageId: stage.id }, status: "EXECUTED" } })) throw new Error("REFUND_REWARD_MISMATCH");
     return tx.ambassadorReward.create({
       data: {
         ambassadorId,
@@ -122,6 +123,9 @@ export async function syncStageReward(tx: RewardClient, stageId: string) {
   if (existing.status === "PAID" || existing.status === "EARNED") return existing;
 
   const cancelled = stage.status === "CANCELLED" || stage.paymentStatus === "CANCELLED";
+  // Refunds are immutable financial history. Do not rebase an adjusted reward.
+  const adjusted = await tx.commissionReversal.count({ where: { rewardId: existing.id } });
+  if (adjusted && (!existing.baseAmount.eq(stage.amount) || !existing.rate.eq(rate) || existing.currency !== stage.currency)) throw new Error("REFUND_REWARD_MISMATCH");
   return tx.ambassadorReward.update({
     where: { id: existing.id },
     data: {

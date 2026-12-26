@@ -517,7 +517,7 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
                     </div>
                     <input name="amount" type="number" min="0.01" step="0.01" required placeholder="المبلغ" className="field" />
                     <div className="grid gap-3 md:grid-cols-2">
-                      <label className="grid gap-2 font-bold">نوع الفاتورة<select name="type" defaultValue="STANDARD" className="field font-normal"><option value="STANDARD">فاتورة</option><option value="RETURN">مرتجع</option></select></label>
+                      <label className="grid gap-2 font-bold">نوع الفاتورة<select name="type" defaultValue="STANDARD" className="field font-normal"><option value="STANDARD">فاتورة</option></select></label>
                       <label className="grid gap-2 font-bold">الحالة<select name="status" defaultValue="DUE" className="field font-normal">{invoiceStatuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
                       <div className="field bg-slate-50 font-bold">{selectedProject?.currency || "USD"}</div>
                       <NativeDateInput label="تاريخ الاستحقاق" ariaLabel="تاريخ الاستحقاق: يوم ثم شهر ثم سنة" />
