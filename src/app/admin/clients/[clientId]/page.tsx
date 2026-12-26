@@ -7,13 +7,13 @@ import { ClientProjectCreationRedirect } from "@/components/admin/client-project
 import { ClientDashboard } from "@/components/client-dashboard";
 import { ProjectCreationExperience } from "@/components/project-creation-experience";
 
-type EditableSection = "projects" | "files" | "invoices" | "account";
+type EditableSection = "projects" | "files" | "invoices" | "messages" | "account";
 
 export default function AdminClientWorkspacePage() {
   const params = useParams<{ clientId: string }>();
   const searchParams = useSearchParams();
   const requestedSection = searchParams.get("manage");
-  const initialSection: EditableSection = requestedSection === "files" || requestedSection === "invoices" || requestedSection === "account"
+  const initialSection: EditableSection = requestedSection === "files" || requestedSection === "invoices" || requestedSection === "messages" || requestedSection === "account"
     ? requestedSection
     : "projects";
   const [mode, setMode] = useState<"preview" | "manage">(requestedSection ? "manage" : "preview");

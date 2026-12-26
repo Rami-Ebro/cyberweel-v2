@@ -150,7 +150,7 @@ function paymentProof(value: string | null): PaymentProof | null {
 }
 
 export default function AdminRewardsPage() {
-  const { lang } = useDashboardI18n();
+  const { lang, tr } = useDashboardI18n();
   const amount = (value: string | number, currency: string) => amountForLang(value, currency, lang);
   const [rewards, setRewards] = useState<Reward[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -288,7 +288,7 @@ export default function AdminRewardsPage() {
   }
 
   async function cancelReward(reward: Reward) {
-    const cancelReason = window.prompt("اكتب سبب إلغاء المكافأة:")?.trim();
+    const cancelReason = window.prompt(tr("اكتب سبب إلغاء المكافأة:"))?.trim();
     if (!cancelReason) return;
     await mutate({ action: "reward_status", rewardId: reward.id, status: "CANCELLED", cancelReason }, "تم إلغاء المكافأة");
   }

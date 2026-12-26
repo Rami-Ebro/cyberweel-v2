@@ -125,7 +125,7 @@ export function SiteHeaderRefined({ mobileAssistantHostRef }: { mobileAssistantH
         <div className="flex min-w-0 items-center gap-1 sm:gap-2">
           <ThemeToggle />
           <LanguageSwitcher className="px-2 xl:px-3" />
-          <div ref={mobileAssistantHostRef} className="shrink-0 xl:hidden" />
+          <div ref={mobileAssistantHostRef} className="h-11 w-11 shrink-0 xl:hidden" />
           {account ? (
             <div className="relative hidden xl:block">
               <button type="button" onClick={() => setAccountOpen((value) => !value)} className="focus-ring flex items-center gap-2 rounded-full border border-border bg-white py-1.5 pe-3 ps-1.5 text-sm font-bold text-ink shadow-sm transition hover:border-camel">

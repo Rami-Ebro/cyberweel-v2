@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM || process.env.CONTACT_FROM_EMAIL || "CyberWeel <noreply@cyberweel.com>";
 
-  if (apiKey) {
+  {
     const emailCopy = user.preferredLanguage === "en"
       ? {
           subject: "Reset Your CyberWeel Password",
@@ -64,18 +64,14 @@ export async function POST(request: NextRequest) {
           subject: "إعادة تعيين كلمة مرور CyberWeel",
           html: `<div dir="rtl" style="font-family:Arial,sans-serif"><h2>إعادة تعيين كلمة المرور</h2><p>اضغط على الرابط التالي لإنشاء كلمة مرور جديدة. الرابط صالح لمدة 30 دقيقة ويُستخدم مرة واحدة فقط.</p><p><a href="${resetUrl}">إعادة تعيين كلمة المرور</a></p><p>إذا لم تطلب ذلك، تجاهل الرسالة.</p></div>`,
         };
-    const result = await deliverInvitation({ to: email, ...emailCopy }, { apiKey, from });
-    if (!result.sent) {
+    const result = await deliverInvitation({ to: email, ...emailCopy }, { apiKey, from, tracking: { referenceId: resetToken.id, kind: "PASSWORD_RESET" } });
+    if (!result.sent && !result.uncertain) {
       await db.passwordResetToken.update({ where: { id: resetToken.id }, data: { usedAt: new Date() } });
     }
-  } else {
-    console.error("[password-reset] EMAIL_NOT_CONFIGURED");
-    await db.passwordResetToken.update({ where: { id: resetToken.id }, data: { usedAt: new Date() } });
   }
 
   return NextResponse.json({
     ok: true,
     message: GENERIC_MESSAGE,
-    ...(process.env.VERCEL_ENV === "preview" ? { resetUrl } : {}),
   });
 }

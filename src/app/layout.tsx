@@ -27,6 +27,9 @@ const notoSansArabic = Noto_Sans_Arabic({
   variable: "--font-arabic",
   subsets: ["arabic"],
   display: "swap",
+  // English pages should not preload hundreds of KB of Arabic glyphs.
+  // CSS still requests the font immediately when Arabic text uses it.
+  preload: false,
 });
 
 const amiri = Amiri({
@@ -34,6 +37,7 @@ const amiri = Amiri({
   subsets: ["arabic"],
   weight: ["400", "700"],
   display: "swap",
+  preload: false,
 });
 
 const siteTitle = "CyberWeel — From where you are… to where you want to be";

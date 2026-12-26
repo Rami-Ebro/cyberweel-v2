@@ -1,4 +1,4 @@
-import { del, get, head } from "@vercel/blob";
+import { get, head } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
@@ -131,7 +131,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
     return NextResponse.json({ error: "اعتمدت الإدارة هذا التسليم بالفعل، ولا يمكن إرسال نسخة جديدة" }, { status: 409 });
   }
 
-  const cleanupUrls: string[] = [];
   try {
     const body = await request.json().catch(() => null) as SubmissionBody | null;
     if (!body || typeof body !== "object") {
@@ -207,7 +206,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
         }
 
         let manifestVerifiedSize = 0;
-        const manifestChunkUrls: string[] = [];
         for (let index = 0; index < manifestChunks.length; index += 1) {
           const chunkEntry = manifestChunks[index];
           const chunkUrlValue = chunkEntry?.url;
@@ -230,7 +228,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
           }
 
           manifestVerifiedSize += chunkBlob.size;
-          manifestChunkUrls.push(chunkBlob.url);
         }
 
         if (manifestVerifiedSize !== manifestTotalSize) {
@@ -245,7 +242,6 @@ export async function POST(request: NextRequest, context: RouteContext) {
         fileUrls.push(blob.url);
         fileNames.push(file.name);
         fileTypes.push(manifestFileType);
-        cleanupUrls.push(blob.url, ...manifestChunkUrls);
         continue;
       }
 
@@ -264,11 +260,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
       fileUrls.push(blob.url);
       fileNames.push(file.name);
       fileTypes.push(blob.contentType || file.type || "application/octet-stream");
-      cleanupUrls.push(blob.url);
     }
 
     const submission = await createStagePartnerSubmission({
       assignmentId,
+      partnerId,
       note,
       links,
       fileUrls,
@@ -276,19 +272,11 @@ export async function POST(request: NextRequest, context: RouteContext) {
       fileTypes,
     });
 
-    cleanupUrls.length = 0;
-    await db.adminNotification.create({
-      data: {
-        title: "تسليم شريك بانتظار المراجعة",
-        body: `${assignment.partnerName || assignment.partnerEmail} — ${assignment.projectTitle} — ${assignment.stageName} — النسخة ${submission.version}`,
-        href: "/admin/partners?section=projects",
-        kind: "PARTNER_STAGE_REVIEW",
-      },
-    }).catch(() => undefined);
-
     return NextResponse.json({ submission: serializeStagePartnerSubmission(submission) }, { status: 201 });
   } catch (error) {
-    if (cleanupUrls.length) await del(cleanupUrls).catch(() => undefined);
+    // Keep validated uploads available for a retry. Another concurrent request
+    // may already have committed the same file or chunk manifest; deleting it
+    // on a failed notification/duplicate request could destroy a valid delivery.
     if (error instanceof StagePartnerSubmissionError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
     }

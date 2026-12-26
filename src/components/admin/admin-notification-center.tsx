@@ -122,6 +122,8 @@ export function AdminNotificationCenter() {
       AMBASSADOR_ACCEPTED: "/admin/ambassadors",
       AMBASSADOR_REJECTED: "/admin/ambassadors",
       CLIENT_SUBMISSION: "/admin/clients",
+      CLIENT_MESSAGE: "/admin/clients",
+      PARTNER_STAGE_REVIEW: "/admin/partners?section=projects",
       REFERRAL_CREATED: "/admin/referrals",
       PUBLIC_REQUEST_CREATED: "/admin/requests",
     };

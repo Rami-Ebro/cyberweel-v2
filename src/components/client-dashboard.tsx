@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BarChart3, Bell, BriefcaseBusiness, FileText, Home, LogOut, Mail, Pencil, ReceiptText, RefreshCw, Send, UserCog } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
@@ -46,7 +46,7 @@ export function ClientDashboard({
 }: {
   adminClientId?: string;
   initialNotice?: string;
-  onManage?: (section: "projects" | "files" | "invoices" | "account") => void;
+  onManage?: (section: "projects" | "files" | "invoices" | "messages" | "account") => void;
 }) {
   const { lang } = useDashboardI18n();
   const router = useRouter();
@@ -62,6 +62,12 @@ export function ClientDashboard({
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement>(null);
+  const notificationGeneration = useRef(0);
+  const [notificationCursor, setNotificationCursor] = useState<string | null>(null);
+  const [notificationBusy, setNotificationBusy] = useState(false);
+  const [notificationError, setNotificationError] = useState(false);
+  const messageKey = useRef("");
+  const messageLock = useRef(false);
   const [sendingMessage, setSendingMessage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState(initialNotice);
@@ -157,6 +163,40 @@ export function ClientDashboard({
     };
   }, [notificationsOpen]);
 
+  const refreshNotifications = useCallback(async (cursor?: string) => {
+    if (isAdminMirror) return;
+    const generation = ++notificationGeneration.current;
+    setNotificationBusy(true);
+    try {
+      const response = await fetch("/api/client/notifications" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""), { cache: "no-store" });
+      if (!response.ok) throw new Error("notification refresh failed");
+      const result = await response.json();
+      if (generation !== notificationGeneration.current) return;
+      setNotifications((previous) => cursor ? [...previous, ...result.notifications.filter((item: Notification) => !previous.some((old) => old.id === item.id))] : result.notifications);
+      setNotificationCursor(result.nextCursor);
+      setStats((previous) => previous ? { ...previous, unreadNotifications: result.unread } : previous);
+      setNotificationError(false);
+    } catch {
+      if (generation === notificationGeneration.current) setNotificationError(true);
+    } finally {
+      if (generation === notificationGeneration.current) setNotificationBusy(false);
+    }
+  }, [isAdminMirror]);
+
+  useEffect(() => {
+    if (isAdminMirror) return;
+    const refresh = () => { if (!document.hidden && !notificationsOpen) void refreshNotifications(); };
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
+  }, [isAdminMirror, notificationsOpen, refreshNotifications]);
+
+  function showNotifications() {
+    setNotificationsOpen(true);
+    void refreshNotifications();
+  }
+
   async function logout() {
     await fetch("/api/partner/logout", { method: "POST" });
     router.replace("/login");
@@ -165,6 +205,9 @@ export function ClientDashboard({
 
   async function sendMessage(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (messageLock.current) return;
+    messageLock.current = true;
+    if (!messageKey.current) messageKey.current = crypto.randomUUID();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     setSendingMessage(true);
@@ -175,18 +218,23 @@ export function ClientDashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...(isAdminMirror ? { action: "message" } : {}),
+          requestId: messageKey.current,
           projectId: form.get("projectId"),
           subject: form.get("subject"),
           body: form.get("body"),
         }),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) return setNotice(dashboardErrorMessage(data?.error, "تعذر إرسال الرسالة"));
+      if (!response.ok || !data?.message?.id) { if (data?.code === "REQUEST_CONFLICT") messageKey.current = ""; return setNotice(dashboardErrorMessage(data?.error, "تعذر إرسال الرسالة")); }
+      messageKey.current = "";
       formElement.reset();
       await load(false);
       setNotice(isAdminMirror ? "تم إرسال الرسالة إلى العميل وحفظها في السجل" : "تم إرسال رسالتك وحفظها في سجل المشروع");
       setSection("messages");
+    } catch {
+      setNotice("تعذر إرسال الرسالة");
     } finally {
+      messageLock.current = false;
       setSendingMessage(false);
     }
   }
@@ -194,20 +242,16 @@ export function ClientDashboard({
   async function openNotification(notification: Notification) {
     if (isAdminMirror) return;
     if (!notification.readAt) {
-      const readAt = new Date().toISOString();
-      setNotifications((items) => items.map((item) => item.id === notification.id ? { ...item, readAt } : item));
-      setStats((value) => value ? { ...value, unreadNotifications: Math.max(0, value.unreadNotifications - 1) } : value);
-
-      const response = await fetch("/api/client/notifications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notificationId: notification.id }),
-      });
-      if (!response.ok) {
-        setNotifications((items) => items.map((item) => item.id === notification.id ? { ...item, readAt: null } : item));
-        setStats((value) => value ? { ...value, unreadNotifications: value.unreadNotifications + 1 } : value);
-        return setNotice("تعذر تحديث حالة الإشعار");
-      }
+      // Do not show or count a read until the server confirms it.
+      ++notificationGeneration.current;
+      setNotificationBusy(false);
+      try {
+        const response = await fetch("/api/client/notifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ notificationId: notification.id }) });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.readAt) throw new Error("notification read failed");
+        setNotifications((items) => items.map((item) => item.id === notification.id ? { ...item, readAt: result.readAt } : item));
+        setStats((value) => value ? { ...value, unreadNotifications: result.unread } : value);
+      } catch { return setNotice("تعذر تحديث حالة الإشعار"); }
     }
     setNotificationsOpen(false);
     setSection(notification.section);
@@ -252,10 +296,10 @@ export function ClientDashboard({
 
         <section className="p-4 sm:p-7 lg:p-10">
           <header className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div><p className="text-sm font-bold text-[#9A7D43]">مساحة العميل</p><h1 className="mt-1 text-3xl font-black">مرحبًا {client?.name || "بك"}</h1></div>
+            <div><p className="text-sm font-bold text-[#9A7D43]">مساحة العميل</p><h1 className="mt-1 text-3xl font-black">{lang === "en" ? "Welcome" : "مرحبًا"}{client?.name ? <span data-no-dashboard-translate>{lang === "en" ? ", " : " "}{client.name}</span> : null}</h1></div>
             <div className="flex flex-wrap gap-3">
               <div ref={notificationsRef} className="static sm:relative">
-                <button type="button" aria-expanded={notificationsOpen} aria-haspopup="dialog" aria-controls="client-notifications-popover" onClick={() => setNotificationsOpen((value) => !value)} className="relative flex items-center justify-center gap-2 rounded-xl border border-[#D8D2C4] bg-white px-4 py-3 font-bold shadow-sm">
+                <button type="button" aria-expanded={notificationsOpen} aria-haspopup="dialog" aria-controls="client-notifications-popover" onClick={() => notificationsOpen ? setNotificationsOpen(false) : showNotifications()} className="relative flex items-center justify-center gap-2 rounded-xl border border-[#D8D2C4] bg-white px-4 py-3 font-bold shadow-sm">
                   <Bell className="h-5 w-5" />الإشعارات
                   {!!stats?.unreadNotifications && <span className="grid min-w-6 place-items-center rounded-full bg-red-600 px-1.5 py-0.5 text-xs text-white">{stats.unreadNotifications}</span>}
                 </button>
@@ -278,6 +322,12 @@ export function ClientDashboard({
                         </button>
                       ))}
                       {!notifications.length && <p className="p-6 text-center text-sm text-slate-500">لا توجد إشعارات جديدة.</p>}
+                      {!isAdminMirror && <div className="grid gap-2 p-2">
+                        {notificationError && <p role="alert">{lang === "ar" ? "تعذر تحديث قائمة الإشعارات." : "Unable to refresh notifications."}</p>}
+                        <button type="button" disabled={notificationBusy} className="rounded-lg border p-2" onClick={() => void refreshNotifications()}>{lang === "ar" ? "تحديث الإشعارات" : "Refresh notifications"}</button>
+                        {notificationCursor && <button type="button" disabled={notificationBusy} className="rounded-lg border p-2" onClick={() => void refreshNotifications(notificationCursor)}>{lang === "ar" ? "إشعارات أقدم" : "Older notifications"}</button>}
+                      </div>}
+
                     </div>
                   </div>
                 )}
@@ -303,7 +353,7 @@ export function ClientDashboard({
                 <button
                   key={String(label)}
                   type="button"
-                  onClick={() => target === "notifications" ? setNotificationsOpen(true) : setSection(target as Section)}
+                  onClick={() => target === "notifications" ? showNotifications() : setSection(target as Section)}
                   className="rounded-2xl border border-[#D8D2C4] bg-white p-5 text-right shadow-sm transition hover:-translate-y-1 hover:border-[#B89A5A] hover:shadow-md"
                 >
                   <p className="text-sm font-bold text-slate-500">{label}</p>
@@ -312,7 +362,7 @@ export function ClientDashboard({
                 </button>
               ))}
             </div>
-            <section className="mt-6 rounded-2xl border border-[#D8D2C4] bg-white p-6 shadow-sm"><h2 className="text-xl font-black">آخر تحديثات المشاريع</h2><div className="mt-5 grid gap-3">{projects.slice(0, 4).map((project) => <button key={project.id} onClick={() => setSection("projects")} className="rounded-xl bg-[#F7F3EB] p-4 text-right"><div className="flex items-center justify-between gap-3"><strong>{project.title}</strong><span className="rounded-full bg-white px-3 py-1 text-xs font-black text-[#9A7D43]">{projectLabel[project.status] || dashboardLabel(project.status, "حالة غير معروفة")}</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-white"><div className="h-full bg-[#B89A5A]" style={{ width: `${Math.max(0, Math.min(100, project.progress))}%` }} /></div><p className="mt-2 text-xs text-slate-500">نسبة الإنجاز {project.progress}%</p></button>)}{!projects.length && <p className="text-slate-500">لا توجد مشاريع مرتبطة بالحساب بعد.</p>}</div></section>
+            <section className="mt-6 rounded-2xl border border-[#D8D2C4] bg-white p-6 shadow-sm"><h2 className="text-xl font-black">آخر تحديثات المشاريع</h2><div className="mt-5 grid gap-3">{projects.slice(0, 4).map((project) => <button key={project.id} onClick={() => setSection("projects")} className="rounded-xl bg-[#F7F3EB] p-4 text-right"><div className="flex items-center justify-between gap-3"><strong data-no-dashboard-translate>{project.title}</strong><span className="rounded-full bg-white px-3 py-1 text-xs font-black text-[#9A7D43]">{projectLabel[project.status] || dashboardLabel(project.status, "حالة غير معروفة")}</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-white"><div className="h-full bg-[#B89A5A]" style={{ width: `${Math.max(0, Math.min(100, project.progress))}%` }} /></div><p className="mt-2 text-xs text-slate-500">نسبة الإنجاز {project.progress}%</p></button>)}{!projects.length && <p className="text-slate-500">لا توجد مشاريع مرتبطة بالحساب بعد.</p>}</div></section>
           </>}
 
           {!loading && section === "projects" && <section className="mt-7 grid gap-4">
@@ -321,8 +371,8 @@ export function ClientDashboard({
               <article key={project.id} className="rounded-2xl border border-[#D8D2C4] bg-white p-6 shadow-sm">
                 <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                   <div>
-                    <h3 className="text-xl font-black">{project.title}</h3>
-                    <p className="mt-2 whitespace-pre-wrap leading-7 text-slate-500">{project.description || "لا يوجد وصف مضاف بعد."}</p>
+                    <h3 data-no-dashboard-translate className="text-xl font-black">{project.title}</h3>
+                    <p className="mt-2 whitespace-pre-wrap leading-7 text-slate-500">{project.description ? <span data-no-dashboard-translate>{project.description}</span> : "لا يوجد وصف مضاف بعد."}</p>
                   </div>
                   <span className="w-fit shrink-0 rounded-full bg-[#F7F3EB] px-4 py-2 text-sm font-black text-[#9A7D43]">{projectLabel[project.status] || dashboardLabel(project.status, "حالة غير معروفة")}</span>
                 </div>
@@ -334,9 +384,9 @@ export function ClientDashboard({
                 </div>
 
                 <div className="mt-6 grid gap-3 md:grid-cols-2">
-                  <ProjectDetail title="تفاصيل الاتفاق ونطاق العمل" value={project.agreementDetails} />
+                  <ProjectDetail title="تفاصيل الاتفاق ونطاق العمل" value={project.agreementDetails ? <span data-no-dashboard-translate>{project.agreementDetails}</span> : null} />
                   <ProjectDetail title={`الخطة المالية — ${project.currency || "USD"}`} value={project.financialPlan} />
-                  <ProjectDetail title="مراحل المشروع" value={project.stages} />
+                  <ProjectDetail title="مراحل المشروع" value={project.stages ? <span data-no-dashboard-translate>{project.stages}</span> : null} />
                   <ProjectDetail title="موعد التسليم" value={<DateText value={project.dueAt} fallback="لم تُضف معلومات بعد." />} />
                 </div>
 
@@ -359,7 +409,7 @@ export function ClientDashboard({
           {!loading && section === "files" && <section className="mt-7 grid gap-7">
             <div>
               <div className="flex items-center justify-between gap-3"><div><h2 className="text-2xl font-black">تسليمات وملفات CyberWeel</h2><p className="mt-1 text-sm text-slate-500">الملفات التي أرسلها لك فريقنا.</p></div>{isAdminMirror && <EditSectionButton onClick={() => onManage?.("files")} />}</div>
-              <div className="mt-5 grid gap-3">{files.map((file) => <a key={file.id} href={file.url} target="_blank" rel="noreferrer" className="flex flex-col justify-between gap-3 rounded-2xl border border-[#D8D2C4] bg-white p-5 shadow-sm sm:flex-row sm:items-center"><div><strong>{file.name}</strong><p className="mt-1 text-sm text-slate-500">{file.projectTitle}</p></div><span className="text-sm font-bold text-[#9A7D43]">فتح الملف</span></a>)}{!files.length && <Empty text="لا توجد تسليمات من الفريق بعد." />}</div>
+              <div className="mt-5 grid gap-3">{files.map((file) => <a key={file.id} href={file.url} target="_blank" rel="noreferrer" className="flex flex-col justify-between gap-3 rounded-2xl border border-[#D8D2C4] bg-white p-5 shadow-sm sm:flex-row sm:items-center"><div><strong data-no-dashboard-translate>{file.name}</strong><p className="mt-1 text-sm text-slate-500">{file.projectTitle}</p></div><span className="text-sm font-bold text-[#9A7D43]">فتح الملف</span></a>)}{!files.length && <Empty text="لا توجد تسليمات من الفريق بعد." />}</div>
             </div>
             {client && <ClientSubmissionPanel projects={projects.map(({ id, title }) => ({ id, title }))} submissions={submissions} clientId={client.id} canSubmit={!isAdminMirror} onSubmitted={() => load(false)} />}
           </section>}
@@ -400,7 +450,7 @@ export function ClientDashboard({
               <div className="grid gap-4 md:grid-cols-2">
                 <select name="projectId" className="rounded-xl border border-[#D8D2C4] bg-white px-4 py-3">
                   <option value="">رسالة عامة</option>
-                  {projects.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
+                  {projects.map((project) => <option data-no-dashboard-translate key={project.id} value={project.id}>{project.title}</option>)}
                 </select>
                 <input name="subject" maxLength={120} placeholder="عنوان الرسالة — اختياري" className="rounded-xl border border-[#D8D2C4] px-4 py-3" />
               </div>
@@ -410,7 +460,7 @@ export function ClientDashboard({
                 <button disabled={sendingMessage} className="rounded-xl bg-[#111827] px-5 py-3 font-black text-white disabled:opacity-50">{sendingMessage ? "جارٍ الإرسال..." : "إرسال الرسالة"}</button>
               </div>
             </form>
-            <div className="mt-5 grid gap-3">{messages.map((message) => <article key={message.id} className="rounded-2xl border border-[#D8D2C4] bg-white p-5 shadow-sm"><div className="flex items-center justify-between gap-3"><strong>{message.subject || (message.fromAdmin ? "تحديث من فريق CyberWeel" : isAdminMirror ? "رسالة العميل" : "رسالتك")}</strong><span className="text-xs text-slate-500"><DateText value={message.createdAt} withTime /></span></div><span className={`mt-2 inline-block rounded-full px-2.5 py-1 text-xs font-bold ${message.fromAdmin ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"}`}>{message.fromAdmin ? (isAdminMirror ? "أنت" : "فريق CyberWeel") : (isAdminMirror ? "العميل" : "أنت")}</span><p className="mt-3 whitespace-pre-wrap leading-7 text-slate-600">{message.body}</p></article>)}{!messages.length && <Empty text="لا توجد رسائل بعد." />}</div>
+            <div className="mt-5 grid gap-3">{messages.map((message) => <article key={message.id} className="rounded-2xl border border-[#D8D2C4] bg-white p-5 shadow-sm"><div className="flex items-center justify-between gap-3"><strong>{message.subject ? <span data-no-dashboard-translate>{message.subject}</span> : (message.fromAdmin ? "تحديث من فريق CyberWeel" : isAdminMirror ? "رسالة العميل" : "رسالتك")}</strong><span className="text-xs text-slate-500"><DateText value={message.createdAt} withTime /></span></div><span className={`mt-2 inline-block rounded-full px-2.5 py-1 text-xs font-bold ${message.fromAdmin ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-600"}`}>{message.fromAdmin ? (isAdminMirror ? "أنت" : "فريق CyberWeel") : (isAdminMirror ? "العميل" : "أنت")}</span><p data-no-dashboard-translate className="mt-3 whitespace-pre-wrap leading-7 text-slate-600">{message.body}</p></article>)}{!messages.length && <Empty text="لا توجد رسائل بعد." />}</div>
           </section>}
 
           {!loading && section === "account" && <section className="mt-7 max-w-2xl rounded-2xl border border-[#D8D2C4] bg-white p-6 shadow-sm"><div className="flex items-center justify-between gap-3"><h2 className="text-2xl font-black">الحساب</h2>{isAdminMirror && <EditSectionButton onClick={() => onManage?.("account")} />}</div><p className="mt-2 text-sm text-slate-500">بيانات حسابك للعرض فقط. لتعديلها تواصل مع فريق CyberWeel.</p><div className="mt-7 grid gap-4"><div className="rounded-xl bg-[#F7F3EB] p-4"><p className="text-xs font-bold text-slate-500">الاسم</p><p className="mt-1 font-black">{client?.name || "—"}</p></div><div className="rounded-xl bg-[#F7F3EB] p-4"><p className="text-xs font-bold text-slate-500">البريد الإلكتروني</p><p dir="ltr" className="mt-1 w-fit font-bold">{client?.email}</p></div></div></section>}

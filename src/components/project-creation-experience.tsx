@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 
 const AUTO_NOTE_CLASS = "cyberweel-auto-referral-note";
 const PARTNERS_NOTE_CLASS = "cyberweel-partners-referral-note";
@@ -196,7 +197,11 @@ function invalidProjectLink(links: unknown) {
 }
 
 export function ProjectCreationExperience() {
+  const pathname = usePathname();
   useEffect(() => {
+    // Only the admin screens owning these project forms need DOM observation
+    // and request interception; never instrument the public visitor journey.
+    if (!pathname.startsWith("/admin/clients/") && pathname !== "/admin/partners") return;
     const apply = () => projectCreationForms().forEach(enhanceForm);
     apply();
 
@@ -308,7 +313,7 @@ export function ProjectCreationExperience() {
       document.removeEventListener("change", clearCorrectedField, true);
       window.fetch = originalFetch;
     };
-  }, []);
+  }, [pathname]);
 
   return null;
 }

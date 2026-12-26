@@ -399,7 +399,7 @@ export default function PartnerDashboardPage() {
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <button type="button" aria-label="فتح القائمة" aria-expanded={menuOpen} aria-controls="partner-dashboard-menu" onClick={() => setMenuOpen(true)} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm lg:hidden dark:border-slate-700 dark:bg-slate-900"><Menu size={21} /></button>
-              <div><p className="text-xs font-black tracking-[0.14em] text-[#9f7d3d]">{data.isAdminPreview ? "معاينة الإدارة · للقراءة فقط" : "لوحة شريك التنفيذ"}</p><h1 className="mt-1 text-lg font-black sm:text-2xl">مرحبًا، {data.partner.name}</h1></div>
+              <div><p className="text-xs font-black tracking-[0.14em] text-[#9f7d3d]">{data.isAdminPreview ? "معاينة الإدارة · للقراءة فقط" : "لوحة شريك التنفيذ"}</p><h1 className="mt-1 text-lg font-black sm:text-2xl">{lang === "en" ? "Welcome, " : "مرحبًا، "}<span data-no-dashboard-translate>{data.partner.name}</span></h1></div>
             </div>
             <div className="flex items-center gap-2">
               <button data-dashboard-theme-toggle aria-label="تبديل المظهر" onClick={toggleDarkMode} className="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm dark:border-slate-700 dark:bg-slate-900">{darkMode ? <Sun size={20} /> : <Moon size={20} />}</button>

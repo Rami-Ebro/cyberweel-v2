@@ -50,6 +50,8 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
   const [section, setSection] = useState<Section>(initialSection);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const messageKey = useRef("");
+  const messageLock = useRef(false);
   const [notice, setNotice] = useState("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [projectFormOpen, setProjectFormOpen] = useState(false);
@@ -89,6 +91,13 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
     const formElement = event.currentTarget;
     const formData = new FormData(formElement);
     const values: Record<string, unknown> = Object.fromEntries(formData);
+    const sendingMessage = values.action === "message";
+    if (sendingMessage) {
+      if (messageLock.current) return;
+      messageLock.current = true;
+      if (!messageKey.current) messageKey.current = crypto.randomUUID();
+      values.requestId = messageKey.current;
+    }
     if (formData.has("links")) values.links = formData.getAll("links").map(String);
     setSaving(true);
     setNotice("");
@@ -99,7 +108,8 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
         body: JSON.stringify(values),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) return setNotice(dashboardErrorMessage(data?.error, "تعذر حفظ العملية"));
+      if (!response.ok) { if (sendingMessage && data?.code === "REQUEST_CONFLICT") messageKey.current = ""; return setNotice(dashboardErrorMessage(data?.error, "تعذر حفظ العملية")); }
+      if (sendingMessage) messageKey.current = "";
       if (method === "POST") formElement.reset();
       await load(false);
       if (values.action === "project") setProjectFormOpen(false);
@@ -108,7 +118,10 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
       if (values.action === "message") setMessageFormOpen(false);
       setNotice(success);
       onPreview(success);
+    } catch {
+      setNotice(sendingMessage ? "تعذر إرسال الرسالة" : "تعذر حفظ العملية");
     } finally {
+      if (sendingMessage) messageLock.current = false;
       setSaving(false);
     }
   }

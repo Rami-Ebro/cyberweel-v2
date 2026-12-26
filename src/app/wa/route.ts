@@ -45,11 +45,18 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const message = partnerSupport
-    ? "مرحبًا فريق CyberWeel، أنا شريك تنفيذ وأحتاج إلى مساعدة بخصوص حسابي أو أحد المشاريع المسندة إلي."
-    : referralCode
-      ? `مرحبًا، أرغب في مناقشة مشروعي مع CyberWeel.\nرمز الإحالة: ${referralCode}`
-      : "مرحبًا، أرغب في مناقشة مشروعي مع CyberWeel.";
+  const en = request.cookies.get("cyberweel-lang")?.value === "en";
+  const message = en
+    ? (partnerSupport
+      ? "Hello CyberWeel team, I am an execution partner and need help with my account or an assigned project."
+      : referralCode
+        ? `Hello, I would like to discuss my project with CyberWeel.\nReferral code: ${referralCode}`
+        : "Hello, I would like to discuss my project with CyberWeel.")
+    : (partnerSupport
+      ? "مرحبًا فريق CyberWeel، أنا شريك تنفيذ وأحتاج إلى مساعدة بخصوص حسابي أو أحد المشاريع المسندة إلي."
+      : referralCode
+        ? `مرحبًا، أرغب في مناقشة مشروعي مع CyberWeel.\nرمز الإحالة: ${referralCode}`
+        : "مرحبًا، أرغب في مناقشة مشروعي مع CyberWeel.");
 
   const whatsappUrl = new URL("https://api.whatsapp.com/send");
   whatsappUrl.searchParams.set("phone", WHATSAPP_NUMBER);

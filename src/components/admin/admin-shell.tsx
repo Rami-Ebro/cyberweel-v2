@@ -4,15 +4,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
 import {
-  BarChart3, BadgeDollarSign, CheckCircle2, FolderKanban, Home, Link2, LogOut, Menu,
+  BarChart3, BadgeDollarSign, CheckCircle2, FolderKanban, Home, Link2, LogOut, Mail, Menu,
   Moon, ReceiptText, RefreshCw, ShieldCheck, Sun, UserCog, UserRound, UsersRound, History, X,
 } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { AdminNotificationCenter } from "@/components/admin/admin-notification-center";
-import { DashboardLanguageButton } from "@/components/dashboard-i18n-provider";
+import { DashboardLanguageButton, useDashboardI18n } from "@/components/dashboard-i18n-provider";
 import { useAdminShellAccess } from "@/components/admin/admin-shell-access";
 
-export type AdminNavKey = "overview" | "clients" | "projects" | "invoices" | "requests" | "referrals" | "rewards" | "partners" | "ambassadors" | "account" | "team" | "smart-links" | "audit-log";
+export type AdminNavKey = "overview" | "clients" | "projects" | "invoices" | "requests" | "mail-delivery" | "referrals" | "rewards" | "partners" | "ambassadors" | "account" | "team" | "smart-links" | "audit-log";
 
 type AdminNavItem = {
   key: AdminNavKey;
@@ -30,6 +30,7 @@ const items: AdminNavItem[] = [
   { key: "projects", label: "المشاريع", href: "/admin/partners?section=projects", icon: FolderKanban, permission: "projects" },
   { key: "invoices", label: "الفواتير", href: "/admin/invoices", icon: ReceiptText, permission: "invoices" },
   { key: "requests", label: "طلبات الموقع", href: "/admin/requests", icon: CheckCircle2, permission: "referrals" },
+  { key: "mail-delivery", label: "مراقبة البريد", href: "/admin/mail-delivery", icon: Mail, ownerOnly: true },
   { key: "referrals", label: "الإحالات", href: "/admin/referrals", icon: CheckCircle2, permission: "referrals" },
   { key: "partners", label: "الشركاء", href: "/admin/partners?section=partners", icon: UsersRound, permission: "partners" },
   { key: "ambassadors", label: "السفراء", href: "/admin/ambassadors", icon: UsersRound, permissionsAny: ["ambassadors", "rewards"] },
@@ -45,6 +46,7 @@ export function AdminShell({ active, eyebrow = "مركز التحكم", title, d
   active: AdminNavKey; eyebrow?: string; title: string; description?: string; actions?: ReactNode; children: ReactNode; wide?: boolean;
 }) {
   const router = useRouter();
+  const { tr } = useDashboardI18n();
   const { isOwner, permissions } = useAdminShellAccess();
   const hasPermission = (permission: string) => isOwner || permissions.includes(permission);
   const canManageAmbassadors = hasPermission("ambassadors");
@@ -176,7 +178,7 @@ export function AdminShell({ active, eyebrow = "مركز التحكم", title, d
             <header className="sticky top-0 z-30 -mx-4 flex flex-col gap-4 border-b border-[#D8D2C4]/80 bg-[#F7F3EB]/95 px-4 py-4 backdrop-blur sm:-mx-7 sm:flex-row sm:items-start sm:justify-between sm:px-7 lg:-mx-10 lg:px-10 dark:border-slate-800 dark:bg-slate-950/95">
               <div className="flex min-w-0 items-start gap-3">
                 <button type="button" aria-label="فتح قائمة الإدارة" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)} className="mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#D8D2C4] bg-white shadow-sm lg:hidden dark:border-slate-700 dark:bg-slate-900"><Menu size={20} /></button>
-                <div className="min-w-0"><p className="text-sm font-bold text-[#9A7D43]">{eyebrow}</p><h1 className="mt-1 break-words text-2xl font-black sm:text-3xl">{title}</h1>{description && <p className="mt-2 max-w-3xl text-slate-500 dark:text-slate-400">{description}</p>}</div>
+                <div className="min-w-0"><p className="text-sm font-bold text-[#9A7D43]">{tr(eyebrow)}</p><h1 className="mt-1 break-words text-2xl font-black sm:text-3xl">{tr(title)}</h1>{description && <p className="mt-2 max-w-3xl text-slate-500 dark:text-slate-400">{tr(description)}</p>}</div>
               </div>
               <div className="relative flex flex-wrap items-center justify-end gap-2">
                 <AdminNotificationCenter />
