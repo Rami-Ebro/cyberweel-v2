@@ -111,3 +111,20 @@ test("English dashboards show an English loading state until their own labels ar
   assert.match(provider,/html\[lang="en"\]:not\(\[data-dashboard-lang="en"\]\) body \{ visibility: hidden/);
   assert.match(provider,/Loading your workspace…/);
 });
+
+test("account and password forms surface localized network failures and clear busy state", () => {
+  for(const path of ["src/app/account/settings/page.tsx","src/app/partner/forgot-password/page.tsx","src/app/partner/reset-password/page.tsx"]){
+    const source=read(path);
+    assert.match(source,/catch \{[\s\S]*setMessage\("تعذر الاتصال بالخادم\. حاول مرة أخرى\."\);[\s\S]*finally \{[\s\S]*set(?:Loading|Saving)\(false\)/);
+  }
+  assert.equal(tr("تعذر الاتصال بالخادم. حاول مرة أخرى.","en"),"Unable to connect to the server. Please try again.");
+  assert.match(read("src/app/complete-profile/page.tsx"),/if \(!role\)[\s\S]*role="alert">\{tr\(message\)\}/);
+});
+
+test("password reset Suspense content renders directly in the selected language", () => {
+ const reset=read("src/app/partner/reset-password/page.tsx");
+ assert.match(reset,/data-no-dashboard-translate dir=\{lang === "ar" \? "rtl" : "ltr"\}/);
+ assert.match(reset,/tr\("جارٍ تحميل صفحة الاستعادة\.\.\."\)/);
+ assert.match(reset,/tr\(message\)/);
+ assert.match(reset,/placeholder=\{tr\("كلمة المرور الجديدة — 8 أحرف على الأقل"\)\}/);
+});

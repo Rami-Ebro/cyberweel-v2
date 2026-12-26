@@ -69,7 +69,7 @@ function parseSavedPayoutDetails(saved: unknown) {
 
 export default function CompleteProfilePage() {
   const router = useRouter();
-  const { lang } = useDashboardI18n();
+  const { lang, tr } = useDashboardI18n();
   const [role, setRole] = useState<Role | null>(null);
   const [profile, setProfile] = useState<Profile>({});
   const [accountEmail, setAccountEmail] = useState("");
@@ -229,7 +229,7 @@ export default function CompleteProfilePage() {
   }
 
   if (!role) {
-    return <main dir="rtl" className="grid min-h-screen place-items-center bg-[#f5f1e8]"><div className="h-12 w-12 animate-spin rounded-full border-4 border-[#bd9850] border-t-transparent" /></main>;
+    return <main dir={lang === "ar" ? "rtl" : "ltr"} className="grid min-h-screen place-items-center bg-[#f5f1e8] p-5">{message ? <div className="rounded-2xl border bg-white p-6 text-center"><p role="alert">{tr(message)}</p><button type="button" onClick={() => window.location.reload()} className="mt-4 rounded-xl bg-slate-950 px-5 py-3 font-bold text-white">{lang === "ar" ? "المحاولة مجددًا" : "Try again"}</button></div> : <div role="status" aria-label={lang === "ar" ? "جارٍ تحميل بيانات الحساب" : "Loading account details"} className="h-12 w-12 animate-spin rounded-full border-4 border-[#bd9850] border-t-transparent" />}</main>;
   }
 
   const isAmbassador = role === "AMBASSADOR";

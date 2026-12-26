@@ -16,17 +16,22 @@ export default function ForgotPasswordPage() {
     setResetUrl("");
 
     const form = new FormData(event.currentTarget);
-    const response = await fetch("/api/partner/forgot-password", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: form.get("email") }),
-    });
-    const data = await response.json();
-    setLoading(false);
-    setMessage(response.ok
-      ? dashboardErrorMessage(data.message, "تم إرسال تعليمات استعادة كلمة المرور.")
-      : dashboardErrorMessage(data.error, "تعذر إرسال الطلب"));
-    if (response.ok && data.resetUrl) setResetUrl(data.resetUrl);
+    try {
+      const response = await fetch("/api/partner/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: form.get("email") }),
+      });
+      const data = await response.json();
+      setMessage(response.ok
+        ? dashboardErrorMessage(data.message, "تم إرسال تعليمات استعادة كلمة المرور.")
+        : dashboardErrorMessage(data.error, "تعذر إرسال الطلب"));
+      if (response.ok && data.resetUrl) setResetUrl(data.resetUrl);
+    } catch {
+      setMessage("تعذر الاتصال بالخادم. حاول مرة أخرى.");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -41,7 +46,7 @@ export default function ForgotPasswordPage() {
           <button disabled={loading} className="w-full rounded-xl bg-[#111827] px-4 py-3 font-extrabold text-white disabled:opacity-60">{loading ? "جارٍ الإرسال..." : "إرسال رابط الاستعادة"}</button>
         </form>
 
-        {message && <p className="mt-4 rounded-xl bg-[#F7F3EB] p-3 text-sm font-semibold">{message}</p>}
+        {message && <p role="status" className="mt-4 rounded-xl bg-[#F7F3EB] p-3 text-sm font-semibold">{message}</p>}
         {resetUrl && (
           <a href={resetUrl} className="mt-3 block rounded-xl border border-[#B89A5A] p-3 text-center text-sm font-bold text-[#9A7D43]">فتح رابط الاستعادة التجريبي</a>
         )}
