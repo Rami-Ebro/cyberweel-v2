@@ -123,6 +123,7 @@ export function AdminNotificationCenter() {
       AMBASSADOR_REJECTED: "/admin/ambassadors",
       CLIENT_SUBMISSION: "/admin/clients",
       REFERRAL_CREATED: "/admin/referrals",
+      PUBLIC_REQUEST_CREATED: "/admin/requests",
     };
     let target = fallbackByKind[notification.kind] || "/admin/partners?section=overview";
     try {

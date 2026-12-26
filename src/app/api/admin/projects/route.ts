@@ -3,7 +3,7 @@ import { currentAdminAccess } from "@/lib/admin-permissions";
 import { rewardRateForNewProject, syncStageReward } from "@/lib/ambassador-rewards";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { db } from "@/lib/db";
-import { createFirstStageInvoice, projectCreationStages } from "@/lib/first-stage-invoice";
+import { projectCreationStages } from "@/lib/first-stage-invoice";
 import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 
 function stringList(value: unknown) {
@@ -150,7 +150,7 @@ export async function POST(request: NextRequest) {
           section: "projects",
         },
       });
-      const firstInvoiceNumber = await createFirstStageInvoice(tx, project, firstStage);
+      const firstInvoiceNumber = null; // Invoice issuance waits for explicit client acceptance.
 
       await writeAdminAudit(tx, {
         actorId: access.userId,
@@ -168,7 +168,8 @@ export async function POST(request: NextRequest) {
           referralId: referral?.id || null,
           firstStageId: firstStage.id,
           firstInvoiceNumber,
-          firstStagePaymentDueAt: project.createdAt.toISOString(),
+          firstStagePaymentDueAt: null,
+          agreementAcceptanceRequired: true,
         },
       });
       await writeAdminAudit(tx, {

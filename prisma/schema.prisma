@@ -452,6 +452,7 @@ model ClientProject {
   invoices              ClientInvoice[]
   projectStages         ProjectStage[]
   ambassadorRewards     AmbassadorReward[]
+  agreementAcceptances  CommercialAgreementAcceptance[]
   messages              ClientMessage[]
   partnerAssignments    PartnerProject[]
   createdAt             DateTime            @default(now())
@@ -812,4 +813,38 @@ model RefundCorrection {
   reversals CommissionReversal[]
 
   @@index([refundId, status])
+}
+
+// Durable intake, independent of mail provider availability. Attachments are
+// retained privately for authorized staff; delivery status is not a receipt.
+model PublicRequest {
+  id             String   @id
+  payloadHash    String
+  kind           String
+  subject        String
+  fields         Json
+  attachmentNames String[] @default([])
+  attachments    Json
+  referralId     String?
+  deliveryStatus String   @default("PENDING")
+  providerAcceptedAt    DateTime?
+  createdAt      DateTime @default(now())
+  @@index([createdAt])
+  @@index([payloadHash, createdAt])
+  @@index([referralId])
+}
+
+
+model CommercialAgreementAcceptance {
+  id         String        @id @default(cuid())
+  projectId  String
+  project    ClientProject @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  actorId    String
+  version    String
+  snapshot   Json
+  evidence   String
+  acceptedAt DateTime      @default(now())
+
+  @@unique([projectId, version])
+  @@index([projectId, acceptedAt])
 }

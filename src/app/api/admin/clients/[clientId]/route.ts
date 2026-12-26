@@ -1,3 +1,4 @@
+import { requireCommercialAgreement, commercialAgreementRequired, commercialAgreementState } from "@/lib/commercial-agreement";
 import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { db } from "@/lib/db";
 import { lockProject } from "@/lib/stage-invoice-link";
@@ -93,6 +94,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   ]);
 
   if (!client) return NextResponse.json({ error: "العميل غير موجود" }, { status: 404 });
+  const agreementStates = new Map(await Promise.all(client.clientProjects.map(async p => [p.id, has("projects") || has("invoices") ? await commercialAgreementState(db,p.id) : null] as const)));
   return NextResponse.json({
     client: {
       ...client,
@@ -101,6 +103,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
       clientNotifications: client.clientNotifications.filter((item) => has(item.section)),
       clientProjects: client.clientProjects.map((project) => ({
         ...project,
+        agreement: { acceptedAt:agreementStates.get(project.id)?.acceptedAt ?? null, version:agreementStates.get(project.id)?.version ?? null, actorId:agreementStates.get(project.id)?.actorId ?? null },
         ...(has("projects") ? {} : {
           description: null, agreementDetails: null, financialPlan: null, stages: null,
           links: [], notes: null, startsAt: null, dueAt: null,
@@ -164,6 +167,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       const year = new Date().getUTCFullYear();
       const invoice = await db.$transaction(async (transaction) => {
         await lockProject(transaction, project.id);
+        await requireCommercialAgreement(transaction, project.id);
         if (invoiceType === "STANDARD" && await transaction.projectStage.count({ where: { projectId } })) return null;
         const sequence = await transaction.invoiceSequence.upsert({
           where: { year },
@@ -213,7 +217,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
     }
 
     return NextResponse.json({ error: "الإجراء غير معروف" }, { status: 400 });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "COMMERCIAL_AGREEMENT_NOT_ACCEPTED") return NextResponse.json({error:commercialAgreementRequired,code:"COMMERCIAL_AGREEMENT_NOT_ACCEPTED"},{status:409});
     return NextResponse.json({ error: "تعذر حفظ العملية، تحقق من البيانات وعدم تكرار الرقم" }, { status: 409 });
   }
 }

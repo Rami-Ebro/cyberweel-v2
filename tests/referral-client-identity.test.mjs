@@ -31,12 +31,13 @@ test("referral identity can be checked live without exposing client details", ()
   assert.doesNotMatch(identityCheckRouteSource, /select:\s*\{[^}]*name:\s*true/);
 });
 
-test("contact form debounces live identity checks and blocks duplicates before contact submission", () => {
+test("contact form debounces advisory identity checks without blocking authoritative receipt replay", () => {
   assert.match(mailtoFormSource, /setTimeout\(\(\) => \{/);
   assert.match(mailtoFormSource, /\}, 500\);/);
   assert.match(mailtoFormSource, /referralIdentityStatus === "blocked"/);
   const submitStart = mailtoFormSource.indexOf("const handleSubmit = async");
-  const verifyCall = mailtoFormSource.indexOf("verifyReferralIdentityBeforeSubmit(data)", submitStart);
   const contactCall = mailtoFormSource.indexOf('fetch("/api/contact"', submitStart);
-  assert.ok(submitStart >= 0 && verifyCall > submitStart && contactCall > verifyCall);
+  assert.ok(submitStart >= 0 && contactCall > submitStart);
+  assert.doesNotMatch(mailtoFormSource, /disabled=\{submitting \|\| referralIdentityStatus === "blocked"\}/);
+  assert.doesNotMatch(mailtoFormSource, /verifyReferralIdentityBeforeSubmit\(data\)/);
 });

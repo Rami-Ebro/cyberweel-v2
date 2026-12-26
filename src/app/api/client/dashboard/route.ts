@@ -1,3 +1,4 @@
+import { commercialAgreementState } from "@/lib/commercial-agreement";
 import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { mapStageInvoices } from "@/lib/stage-invoice-link";
 import { db } from "@/lib/db";
@@ -83,6 +84,7 @@ export async function GET(request: NextRequest) {
 
   if (!client) return NextResponse.json({ error: "الحساب غير متاح" }, { status: 403 });
 
+  const agreementStates = new Map(await Promise.all(client.clientProjects.map(async p => [p.id, await commercialAgreementState(db,p.id)] as const)));
   const stageIds = client.clientProjects.flatMap((project) => project.projectStages.map((stage) => stage.id));
   const executionProgress = await stageExecutionProgressByStageIds(stageIds);
 
@@ -140,6 +142,7 @@ export async function GET(request: NextRequest) {
         title: project.title,
         description: project.description,
         agreementDetails: project.agreementDetails,
+        agreement: agreementStates.get(project.id),
         financialPlan: financialSummary,
         currency: project.currency,
         stages: project.stages,

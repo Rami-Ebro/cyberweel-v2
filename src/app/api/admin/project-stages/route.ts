@@ -1,3 +1,4 @@
+import { requireCommercialAgreement, commercialAgreementRequired } from "@/lib/commercial-agreement";
 import { NextRequest, NextResponse } from "next/server";
 import type { ProjectStagePaymentStatus, ProjectStageStatus } from "@prisma/client";
 import { currentAdminAccess } from "@/lib/admin-permissions";
@@ -262,6 +263,7 @@ export async function POST(request: NextRequest) {
       const amount = Number(body?.amount);
       const dueAt = dateValue(body?.dueAt);
       const sendPaymentRequest = body?.sendPaymentRequest === true;
+      if (sendPaymentRequest) return NextResponse.json({error:commercialAgreementRequired,code:"COMMERCIAL_AGREEMENT_NOT_ACCEPTED"},{status:409});
       if (!projectId || !name || !Number.isFinite(amount) || amount <= 0 || amount > 9_999_999_999.99 || dueAt === undefined) {
         return NextResponse.json({ error: "اسم المرحلة والمبلغ الصحيح مطلوبان" }, { status: 400 });
       }
@@ -271,46 +273,19 @@ export async function POST(request: NextRequest) {
         select: { id: true, title: true, currency: true, clientId: true, projectStages: { select: { id: true }, take: 1 } },
       });
       if (!project) return NextResponse.json({ error: "المشروع غير موجود" }, { status: 404 });
-      if (sendPaymentRequest && project.projectStages.length) {
-        return NextResponse.json({ error: "مطالبة المرحلة الأولى أُنشئت مسبقًا" }, { status: 409 });
-      }
-
       const created = await db.$transaction(async (tx) => {
         await lockProject(tx, projectId);
         const prior = await tx.projectStage.findMany({ where: { projectId }, select: { id: true, position: true } });
-        if (sendPaymentRequest && prior.length) throw new Error("FIRST_INVOICE_ALREADY_CREATED");
-        if (sendPaymentRequest && await tx.clientInvoice.count({ where: { projectId, type: "STANDARD" } })) throw new Error("STAGE_INVOICE_MISMATCH");
         const position = Math.max(0, ...prior.map(stage => stage.position)) + 1;
         const stage = await tx.projectStage.create({
           data: { projectId, position, name, amount, currency: project.currency, startsAt: dueAt },
         });
         const reward = await syncStageReward(tx, stage.id);
-        let invoiceNumber: string | null = null;
-
-        if (sendPaymentRequest) {
-          const year = new Date().getUTCFullYear();
-          const sequence = await tx.invoiceSequence.upsert({
-            where: { year },
-            create: { year, lastNumber: 1 },
-            update: { lastNumber: { increment: 1 } },
-          });
-          invoiceNumber = `CW-${year}-${String(sequence.lastNumber).padStart(4, "0")}`;
-          await tx.clientInvoice.create({
-            data: { projectId: project.id, stageId: stage.id, number: invoiceNumber, type: "STANDARD", amount, currency: project.currency, status: "DUE", dueAt },
-          });
-          await tx.clientNotification.create({
-            data: {
-              clientId: project.clientId,
-              title: "مطالبة دفع للمرحلة الأولى",
-              body: `${project.title} — ${name} — ${amount} ${project.currency}${invoiceNumber ? ` — ${invoiceNumber}` : ""}`,
-              section: "invoices",
-            },
-          });
-        }
+        const invoiceNumber = null;
 
         await writeAdminAudit(tx, {
           actorId: access.userId,
-          action: sendPaymentRequest ? "PROJECT_FIRST_STAGE_PAYMENT_REQUESTED" : "PROJECT_EXECUTION_STAGE_CREATED",
+          action: "PROJECT_EXECUTION_STAGE_CREATED",
           category: "NORMAL",
           entityType: "PROJECT_STAGE",
           entityId: stage.id,
@@ -378,6 +353,7 @@ export async function POST(request: NextRequest) {
         const dueAt = existing.startsAt || new Date();
         let invoice = linkedInvoice;
         if (!invoice) {
+          await requireCommercialAgreement(tx, existing.projectId);
           const year = new Date().getUTCFullYear();
           const sequence = await tx.invoiceSequence.upsert({
             where: { year },
@@ -477,8 +453,11 @@ export async function POST(request: NextRequest) {
         if (approved && (existing.paymentStatus !== "PAID" || linkedInvoice?.status !== "PAID" || !linkedInvoice.paidAt)) {
           return NextResponse.json({ error: "لا يمكن اعتماد تسليم المرحلة قبل تسجيل دفع فاتورتها." }, { status: 409 });
         }
-        if (linkedInvoice?.status === "PAID" && amount !== Number(existing.amount)) {
-          return NextResponse.json({ error: "لا يمكن تغيير مبلغ مرحلة بعد دفع فاتورتها." }, { status: 409 });
+        if (linkedInvoice && amount !== Number(existing.amount)) {
+          return NextResponse.json({
+            error: "لا يمكن تغيير مبلغ المرحلة بعد إصدار فاتورتها. يلزم مسار تعديل مالي موثق.",
+            code: "ISSUED_INVOICE_AMOUNT_LOCKED",
+          }, { status: 409 });
         }
 
         const stage = await tx.projectStage.update({
@@ -545,8 +524,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: "الإجراء غير معروف" }, { status: 400 });
   } catch (error) {
+    if (error instanceof Error && error.message === "COMMERCIAL_AGREEMENT_NOT_ACCEPTED") return NextResponse.json({error:commercialAgreementRequired,code:"COMMERCIAL_AGREEMENT_NOT_ACCEPTED"},{status:409});
     if (error instanceof Error && error.message === "STAGE_INVOICE_MISMATCH") return NextResponse.json({ error: "تعذر مطابقة فواتير المشروع مع مراحله. راجع السجلات المالية." }, { status: 409 });
-    if (error instanceof Error && error.message === "FIRST_INVOICE_ALREADY_CREATED") return NextResponse.json({ error: "مطالبة المرحلة الأولى أُنشئت مسبقًا" }, { status: 409 });
     console.error("[project-stages] operation failed", error);
     return NextResponse.json({ error: "تعذر حفظ المرحلة" }, { status: 500 });
   }

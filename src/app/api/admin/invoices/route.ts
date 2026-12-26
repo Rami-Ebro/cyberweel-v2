@@ -1,3 +1,4 @@
+import { requireCommercialAgreement, commercialAgreementRequired } from "@/lib/commercial-agreement";
 import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { NextRequest, NextResponse } from "next/server";
 import type { ClientInvoiceStatus } from "@prisma/client";
@@ -135,6 +136,7 @@ export async function POST(request: NextRequest) {
       const year = new Date().getUTCFullYear();
       const invoice = await db.$transaction(async (transaction) => {
         await lockProject(transaction, project.id);
+        await requireCommercialAgreement(transaction, project.id);
         if (type === "STANDARD" && await transaction.projectStage.count({ where: { projectId: project.id } })) throw new Error("STAGED_PROJECT_INVOICE");
         const sequence = await transaction.invoiceSequence.upsert({
           where: { year },
@@ -294,6 +296,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: "الإجراء غير معروف" }, { status: 400 });
   } catch (error) {
+    if (error instanceof Error && error.message === "COMMERCIAL_AGREEMENT_NOT_ACCEPTED") return NextResponse.json({error:commercialAgreementRequired,code:"COMMERCIAL_AGREEMENT_NOT_ACCEPTED"},{status:409});
     if (error instanceof Error && error.message === "STAGE_INVOICE_MISMATCH") return NextResponse.json({ error: "تعذر مطابقة فواتير المشروع مع مراحله. راجع السجلات المالية." }, { status: 409 });
     if (error instanceof Error && error.message === "STAGED_PROJECT_INVOICE") return NextResponse.json({ error: "فاتورة المشروع المرحلية تُصدر من «خطة التنفيذ» عند بدء المرحلة، حتى تبقى الفاتورة مرتبطة بالمرحلة الصحيحة." }, { status: 409 });
     if (error instanceof Error && error.message === "INVOICE_ALREADY_PAID") {

@@ -45,7 +45,8 @@ function dependencies(db, audit = [], access = { userId: "admin-1", isOwner: tru
     "@/lib/admin-user-profile": {},
     "@/lib/ambassador-rewards": { syncStageReward: fail, rewardRateForNewProject: fail },
     "@/lib/legacy-partner-payment-policy": { legacyPartnerPaymentError },
-    "@/lib/first-stage-invoice": load("src/lib/first-stage-invoice.ts"),
+    "@/lib/commercial-agreement": load("src/lib/commercial-agreement.ts"),
+    "@/lib/first-stage-invoice": load("src/lib/first-stage-invoice.ts", {"@/lib/commercial-agreement":load("src/lib/commercial-agreement.ts")}),
     "@/lib/stage-invoice-link": load("src/lib/stage-invoice-link.ts"),
     "@/lib/refund-policy": load("src/lib/refund-policy.ts"),
     "@/lib/request-security": { hasTrustedOrigin: (r) => r.headers.get("origin") === r.nextUrl.origin, invalidOriginResponse: () => NextResponse.json({}, { status: 403 }) },
@@ -104,7 +105,7 @@ for (const partnerIds of [[], ["partner-1"], ["partner-1", "partner-2"]]) {
     assert.equal(response.status, 201);
     assert.equal(store.assignments.length, 0);
     assert.equal(store.writes.filter((w) => w.model === "projectStage").length, 2);
-    assert.equal(store.writes.filter((w) => w.model === "clientInvoice").length, 1);
+    assert.equal(store.writes.filter((w) => w.model === "clientInvoice").length, 0);
   });
 }
 
@@ -195,7 +196,7 @@ test("client-only detail responses redact cross-module financial, file, and mess
       agreementDetails:"agreement", financialPlan:"999", stages:"stage", notes:"internal", links:["https://example.invalid"], files:[{id:"file"}],
       submissions:[{id:"submission"}], invoices:[{id:"invoice",amount:100,status:"DUE",refunds:[]}] }],
   };
-  const db={user:{findFirst:async()=>({id:"client-1"}),findUnique:async()=>client},invoiceSequence:{findUnique:async()=>({lastNumber:1})}};
+  const db={$queryRaw:async()=>[],user:{findFirst:async()=>({id:"client-1"}),findUnique:async()=>client},invoiceSequence:{findUnique:async()=>({lastNumber:1})}};
   for (const owner of [false,true]) {
     const deps=dependencies(db,[],{userId:"admin",isOwner:owner,permissions:["clients"]});
     const route=load("src/app/api/admin/clients/[clientId]/route.ts",deps);
@@ -382,14 +383,9 @@ test("canonical and client-admin project creation do not write partner financial
     assert.equal(store.writes[0].data.paymentStatus, undefined);
     assert.equal(store.writes[0].data.paidAt, undefined);
     const invoices = store.writes.filter((w) => w.model === "clientInvoice");
-    assert.equal(invoices.length, 1, "Both creation routes issue exactly one first-stage invoice");
-    assert.equal(invoices[0].data.status, "DUE");
-    assert.equal(invoices[0].data.amount, 100);
-    assert.equal(invoices[0].data.currency, "USD");
-    assert.equal(invoices[0].data.paidAt, undefined);
-    assert.ok(invoices[0].data.stageId, "First invoice is explicitly linked to its stage");
+    assert.equal(invoices.length, 0, "Both routes wait for actual client acceptance");
     assert.equal(store.writes.filter((w) => w.model === "projectStage")[0].data.position, 1);
-    assert.equal(store.writes.filter((w) => w.model === "notification" && w.data.section === "invoices").length, 1);
+    assert.equal(store.writes.filter((w) => w.model === "notification" && w.data.section === "invoices").length, 0);
     assert.equal(store.audit.filter((e) => e.action === "PROJECT_CREATED").length, 1);
   }
 });

@@ -8,7 +8,7 @@ test("first stage waits for payment because its invoice already exists", () => {
   assert.match(source, /const firstStageInvoiceExists = isFirstStage && Boolean\(stage\.invoice\)/);
   assert.match(source, /const firstStagePaid = firstStageInvoiceExists && stage\.paymentStatus === "PAID"/);
   assert.match(source, /const canStartFirstStage = firstStagePaid && stage\.status === "NOT_STARTED"/);
-  assert.match(source, /فاتورة المرحلة الأولى صدرت تلقائيًا عند إنشاء المشروع/);
+  assert.match(source, /فاتورة المرحلة الأولى صادرة/);
   assert.match(source, /تم تسجيل دفع فاتورة المرحلة الأولى\. يمكن بدء التنفيذ الآن\./);
 });
 

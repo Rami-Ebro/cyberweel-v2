@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { requireCommercialAgreement } from "@/lib/commercial-agreement";
 
 function normalizeDigits(value: string) {
   return value
@@ -46,11 +47,13 @@ type FirstStage = { id: string; name: string; amount: number; currency: string }
 
 /** Call once inside the transaction that creates a NEW project and its stages. */
 export async function createFirstStageInvoice(
-  tx: Pick<Prisma.TransactionClient, "invoiceSequence" | "clientInvoice" | "clientNotification">,
+  tx: Pick<Prisma.TransactionClient, "invoiceSequence" | "clientInvoice" | "clientNotification" | "$queryRaw">,
   project: CreatedProject,
   stage: FirstStage,
 ) {
-  const year = project.createdAt.getUTCFullYear();
+  await requireCommercialAgreement(tx, project.id);
+  const issuedAt = new Date();
+  const year = issuedAt.getUTCFullYear();
   const sequence = await tx.invoiceSequence.upsert({
     where: { year },
     create: { year, lastNumber: 1 },
@@ -66,7 +69,7 @@ export async function createFirstStageInvoice(
       amount: stage.amount,
       currency: stage.currency,
       status: "DUE",
-      dueAt: project.createdAt,
+      dueAt: issuedAt,
     },
   });
   await tx.clientNotification.create({

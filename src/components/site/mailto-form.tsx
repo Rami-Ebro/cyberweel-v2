@@ -43,6 +43,9 @@ export function MailtoForm({
 }: MailtoFormProps) {
   const [submitting, setSubmitting] = useState(false);
   const [successOpen, setSuccessOpen] = useState(false);
+  const [deliveryStatus, setDeliveryStatus] = useState("");
+  const submitLock = useRef(false);
+  const requestKey = useRef("");
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [referralIdentityStatus, setReferralIdentityStatus] = useState<ReferralIdentityStatus>("idle");
   const [referralIdentityField, setReferralIdentityField] = useState<"email" | "phone" | null>(null);
@@ -129,28 +132,6 @@ export function MailtoForm({
     }, 500);
   }
 
-  async function verifyReferralIdentityBeforeSubmit(data: FormData) {
-    if (!trackReferral) return true;
-
-    if (identityCheckTimerRef.current) clearTimeout(identityCheckTimerRef.current);
-    identityCheckRequestRef.current += 1;
-
-    const email = String(data.get("email") ?? "").trim();
-    const phone = String(data.get("phone") ?? "").trim();
-    setReferralIdentityField(email ? "email" : phone ? "phone" : null);
-    setReferralIdentityStatus("checking");
-
-    const result = await fetchReferralIdentity(email, phone);
-    if (result === "blocked") {
-      setReferralIdentityStatus("blocked");
-      toast.error(existingClientMessage);
-      return false;
-    }
-
-    setReferralIdentityStatus(result === "clear" ? "clear" : "idle");
-    return true;
-  }
-
   const handleShare = async () => {
     const shareData = {
       title: document.title,
@@ -229,25 +210,31 @@ export function MailtoForm({
     event.preventDefault();
     const form = event.currentTarget;
 
-    if (!form.reportValidity()) return;
-
+    if (submitLock.current || !form.reportValidity()) return;
+    submitLock.current = true;
     setSubmitting(true);
     const data = new FormData(form);
     const parsedPhone = validatePhone(data.get("phone"));
     if (!parsedPhone.ok) {
       toast.error(isArabic ? PHONE_ERROR_AR : PHONE_ERROR_EN);
+      submitLock.current = false;
       setSubmitting(false);
       return;
     }
     if (data.has("phone")) data.set("phone", parsedPhone.phone || "");
 
-    if (!(await verifyReferralIdentityBeforeSubmit(data))) {
-      setSubmitting(false);
-      return;
-    }
+    // Live identity checks are advisory. The authoritative transaction checks
+    // replays first, then new referral eligibility. A lost receipt must not
+    // be blocked by stale client-side identity data.
+    if (identityCheckTimerRef.current) clearTimeout(identityCheckTimerRef.current);
+    identityCheckRequestRef.current += 1;
 
     const requestData = new FormData();
     requestData.set("subject", subject);
+    if (!requestKey.current) requestKey.current = crypto.randomUUID();
+    requestData.set("requestId", requestKey.current);
+    requestData.set("kind", trackReferral ? "challenge" : "contact");
+    if (trackReferral) requestData.set("referralCode", referralCode());
     requestData.set("website", String(data.get("website") ?? ""));
     requestData.set(
       "fields",
@@ -269,63 +256,30 @@ export function MailtoForm({
       });
 
       const result = (await response.json().catch(() => null)) as
-        | { ok?: boolean; error?: string }
+        | { ok?: boolean; saved?: boolean; requestId?: string; referralId?: string; deliveryStatus?: string; error?: string }
         | null;
 
-      if (!response.ok || !result?.ok) {
+      if (!response.ok || !result?.ok || result.saved !== true || !result.requestId || (trackReferral && !result.referralId)) {
         if (result?.error === "INVALID_PHONE") {
           toast.error(isArabic ? PHONE_ERROR_AR : PHONE_ERROR_EN);
           return;
         }
-        throw new Error(result?.error || "SEND_FAILED");
-      }
-
-      if (trackReferral) {
-        try {
-          const organization = String(data.get("organization") ?? "").trim();
-          const details = fields
-            .filter((field) => !["name", "email", "phone", "organization"].includes(field.name))
-            .map((field) => {
-              const value = String(data.get(field.name) ?? "").trim();
-              return value ? `${field.label}: ${value}` : "";
-            })
-            .filter(Boolean);
-
-          if (organization) details.unshift(`${isArabic ? "المؤسسة" : "Organization"}: ${organization}`);
-
-          const currentReferralCode = referralCode();
-          const referralResponse = await fetch("/api/referrals", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: String(data.get("name") ?? organization).trim(),
-              email: String(data.get("email") ?? "").trim(),
-              phone: String(data.get("phone") ?? "").trim(),
-              company: organization,
-              notes: details.join("\n\n"),
-              referralCode: currentReferralCode,
-            }),
-          });
-
-          const referralResult = (await referralResponse.json().catch(() => null)) as
-            | { ok?: boolean; attributed?: boolean; error?: string }
-            | null;
-
-          if (!referralResponse.ok || !referralResult?.ok) {
-            throw new Error(referralResult?.error || "REFERRAL_FAILED");
-          }
-
-          if (currentReferralCode && referralResult.attributed !== true) {
-            throw new Error("REFERRAL_NOT_ATTRIBUTED");
-          }
-        } catch (referralError) {
-          // The contact request has already been confirmed by /api/contact.
-          // Referral attribution is secondary bookkeeping and must never turn
-          // a successful customer submission into a false send-error state.
-          console.error("[mailto-form] Referral tracking failed after confirmed contact submission", referralError);
+        if (result?.error === "EXISTING_CLIENT" || result?.error === "DUPLICATE_REFERRAL_EMAIL" || result?.error === "INVALID_REFERRAL_CODE" || result?.error === "REQUEST_CONFLICT") {
+          const messages: Record<string, string> = {
+            EXISTING_CLIENT: existingClientMessage,
+            DUPLICATE_REFERRAL_EMAIL: isArabic ? "بيانات التواصل مسجلة مسبقًا كإحالة. تواصل معنا لمتابعة طلبك." : "This contact is already registered as a referral. Contact us to follow up.",
+            INVALID_REFERRAL_CODE: isArabic ? "رمز الإحالة غير صالح. تحقق من الرابط." : "The referral code is invalid. Check your link.",
+            REQUEST_CONFLICT: isArabic ? "تغيرت بيانات الطلب السابق. راجع البيانات وأعد المحاولة." : "The previous submission differs. Review your details and try again.",
+          };
+          if (result.error === "REQUEST_CONFLICT") requestKey.current = "";
+          toast.error(messages[result.error]);
+          return;
         }
+        throw new Error(result?.error || "SAVE_FAILED");
       }
 
+      setDeliveryStatus(result.deliveryStatus || "PENDING");
+      requestKey.current = "";
       form.reset();
       setSelectedFiles([]);
       setReferralIdentityStatus("idle");
@@ -337,11 +291,12 @@ export function MailtoForm({
         isArabic ? "تعذر إرسال الطلب الآن" : "We could not send your request right now.",
         {
           description: isArabic
-            ? `لم يتم تأكيد الإرسال. يمكنك مراسلتنا مباشرة على ${to}`
-            : `The submission was not confirmed. You can email us directly at ${to}.`,
+            ? `لم يتم تأكيد حفظ الطلب. يمكنك مراسلتنا مباشرة على ${to}`
+            : `Saving the request was not confirmed. You can email us directly at ${to}.`,
         },
       );
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   };
@@ -496,7 +451,7 @@ export function MailtoForm({
           <p className="text-sm text-muted-foreground">{t.common.noPitches}</p>
           <button
             type="submit"
-            disabled={submitting || referralIdentityStatus === "blocked"}
+            disabled={submitting}
             aria-busy={submitting || referralIdentityStatus === "checking"}
             className="focus-ring inline-flex items-center justify-center gap-2 rounded-md bg-ink px-7 py-3.5 text-sm font-medium text-floral transition-colors hover:bg-ink/90 disabled:cursor-wait disabled:opacity-60"
           >
@@ -522,12 +477,12 @@ export function MailtoForm({
               <CheckCircle2 className="h-11 w-11" strokeWidth={2.2} />
             </span>
 
-            <p className="mt-6 text-sm font-extrabold text-emerald-700">{isArabic ? "تم الإرسال بنجاح" : "Sent successfully"}</p>
+            <p className="mt-6 text-sm font-extrabold text-emerald-700">{isArabic ? "تم حفظ الطلب بنجاح" : "Request saved successfully"}</p>
             <h2 id="submission-success-title" className="mt-2 text-3xl font-black text-ink">
               {isArabic ? "شكرًا لك" : "Thank you"}
             </h2>
             <p className="mt-4 text-base leading-8 text-muted-foreground">
-              {successMessage ??
+              {deliveryStatus !== "ACCEPTED" ? (isArabic ? "حُفظ طلبك لدى فريق CyberWeel. لم يتأكد إرسال إشعار البريد، ولا تحتاج إلى إعادة إرسال الطلب." : "Your request is saved with CyberWeel. Email notification was not confirmed, but you do not need to submit the request again.") : successMessage ??
                 (isArabic
                   ? "وصل طلبك بنجاح، وسنراجعه ونتواصل معك قريبًا."
                   : "Your request was received successfully. We will review it and contact you soon.")}

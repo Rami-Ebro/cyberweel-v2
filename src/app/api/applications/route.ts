@@ -88,29 +88,34 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: identity.code, message: identity.message }, { status: 409 });
   }
 
-  if (type === "PARTNER") {
-    const pendingApplication = await db.collaborationApplication.findFirst({
-      where: {
-        type: "PARTNER",
-        status: "PENDING",
-        OR: [{ email }, { phone: { in: phoneCandidates } }],
-      },
-      select: { id: true },
-    });
-    if (pendingApplication) {
-      return NextResponse.json({
-        error: "PARTNER_APPLICATION_EXISTS",
-        message: "يوجد طلب شراكة قيد المراجعة بهذا البريد الإلكتروني أو رقم الهاتف.",
-      }, { status: 409 });
-    }
-  }
-
   const nameConflict = await findNameConflict(name, identity.allowed ? identity.existingUser?.id : undefined);
   if (nameConflict) {
     return NextResponse.json({ error: "NAME_TAKEN", message: NAME_TAKEN_MESSAGE }, { status: 409 });
   }
 
   const application = await db.$transaction(async (tx) => {
+    // Role-scoped identity locks serialize retries across app instances without
+    // changing historical application rows or blocking cross-role applications.
+    // Sort every key to avoid deadlocks on requests sharing email OR phone.
+    const identityKeys = [
+      `cw-application:${type}:email:${email}`,
+      ...(phone ? phoneCandidates.map(candidate => `cw-application:${type}:phone:${candidate}`) : []),
+    ].sort();
+    for (const key of new Set(identityKeys)) {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))::text AS locked`;
+    }
+    const pendingApplication = await tx.collaborationApplication.findFirst({
+      where: {
+        type,
+        status: "PENDING",
+        OR: [
+          { email: { equals: email, mode: "insensitive" } },
+          ...(phone ? [{ phone: { in: phoneCandidates } }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+    if (pendingApplication) return null;
     const created = await tx.collaborationApplication.create({
       data: {
         type,
@@ -148,7 +153,18 @@ export async function POST(request: NextRequest) {
       },
     });
     return created;
-  });
+  }, { isolationLevel: "ReadCommitted" });
+
+  if (!application) {
+    const english = request.cookies.get("cyberweel-lang")?.value === "en";
+    const partner = type === "PARTNER";
+    return NextResponse.json({
+      error: partner ? "PARTNER_APPLICATION_EXISTS" : "AMBASSADOR_APPLICATION_EXISTS",
+      message: english
+        ? (partner ? "A partner application with this email address or phone number is already under review." : "An ambassador application with this email address or phone number is already under review.")
+        : (partner ? "يوجد طلب شراكة قيد المراجعة بهذا البريد الإلكتروني أو رقم الهاتف." : "يوجد طلب سفير قيد المراجعة بهذا البريد الإلكتروني أو رقم الهاتف."),
+    }, { status: 409 });
+  }
 
   return NextResponse.json({ ok: true, applicationId: application.id }, { status: 201 });
 }

@@ -24,7 +24,19 @@ const login=async(email,label)=> (await req('/api/partner/login',{identifier:ema
 const clientData=i=>({name:'AMEL015 Synthetic Client '+i,email:'client'+i+'@example.invalid',phone:'20255501'+String(i).padStart(2,'0'),company:'AMEL015 Test Company '+i,needs:'Synthetic testing only',contactMethod:'Email',notes:'QA only'});
 const approve=async(id,session)=>req('/api/admin/referrals',{id,status:'INTERESTED',adminDecision:'ACCEPTED',commissionStatus:'VERIFYING'},session,200,'PATCH','Accept and save referral');
 const conversion=async(d,referralId,session)=>req('/api/admin/clients',{...d,referralId,password:pw,sendInvite:false,preferredLanguage:'en'},session,201,'POST','Convert approved referral');
-const project=async(cid,rid,session,title='AMEL015 Contract',stages='Discovery\nDelivery',financialPlan='400\n600')=> req('/api/admin/projects',{clientId:cid,referralId:rid,title,currency:'USD',stages,financialPlan},session,201,'POST','Create staged project');
+const project=async(cid,rid,session,title='AMEL015 Contract',stages='Discovery\nDelivery',financialPlan='400\n600')=>{
+ const response=await req('/api/admin/projects',{clientId:cid,referralId:rid,title,currency:'USD',stages,financialPlan,agreementDetails:'Synthetic commercial agreement for QA only'},session,201,'POST','Create staged project');
+ const pid=response.body.project.id;
+ assert.equal(await db.clientInvoice.count({where:{projectId:pid}}),0,'No invoice before client acceptance');
+ const user=await db.user.findUniqueOrThrow({where:{id:cid}});
+ const clientSession=await login(user.email,'Client login to review commercial agreement');
+ const view=(await req('/api/client/dashboard',undefined,clientSession)).body;
+ const agreement=view.projects.find(x=>x.id===pid).agreement;
+ assert.ok(agreement.ready&&agreement.version&&!agreement.acceptedAt);
+ await req('/api/client/agreements',{projectId:pid,version:agreement.version,accept:true},clientSession,200,'POST','Client explicitly accepts agreement');
+ assert.equal(await db.clientInvoice.count({where:{projectId:pid}}),1,'Initial invoice after acceptance');
+ return response;
+};
 const sget=async(pid,a)=> (await req('/api/admin/project-stages?projectId='+pid,undefined,a)).body.projects[0];
 const rewardRows=async(pid)=>db.ambassadorReward.findMany({where:{projectId:pid},orderBy:{baseAmount:'asc'}});
 const pay=(invoiceId,a,ref='QA-PAY-01',status=200)=>req('/api/admin/invoices',{action:'payment',invoiceId,paymentMethod:'QA mock payment',paymentReference:ref,paidAt:now},a,status,'POST','Register invoice payment '+ref);

@@ -197,9 +197,11 @@ function AmbassadorForm({ arabic }: { arabic: boolean }) {
   const [state, setState] = useState<"idle" | "sending" | "done" | "error">("idle");
   const [shareCopied, setShareCopied] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const sending = useRef(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (sending.current) return;
     const form = new FormData(event.currentTarget);
     const parsedPhone = validatePhone(form.get("phone"));
     if (!parsedPhone.ok) {
@@ -207,7 +209,9 @@ function AmbassadorForm({ arabic }: { arabic: boolean }) {
       setErrorMessage(arabic ? PHONE_ERROR_AR : PHONE_ERROR_EN);
       return;
     }
+    sending.current = true;
     setState("sending");
+    setErrorMessage("");
     try {
       const response = await fetch("/api/applications", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -225,6 +229,8 @@ function AmbassadorForm({ arabic }: { arabic: boolean }) {
     } catch {
       setErrorMessage(arabic ? "تعذر تأكيد استلام الطلب. تحقق من الاتصال." : "Unable to confirm receipt. Check your connection.");
       setState("error");
+    } finally {
+      sending.current = false;
     }
   }
 
