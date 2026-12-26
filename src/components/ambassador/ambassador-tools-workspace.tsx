@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 import { BadgeDollarSign, CheckCircle2, MessageCircle, PlusCircle, Sparkles, Target } from "lucide-react";
 
 type Referral = {
@@ -48,6 +49,7 @@ type WorkspaceProps = {
 };
 
 export function AmbassadorToolsWorkspace({ data, onOpenTool, onNavigate, onPrepareFollowUp }: WorkspaceProps) {
+  const { tr } = useDashboardI18n();
   const followUps = useMemo(() => {
     if (!data) return [];
     return data.referrals
@@ -105,7 +107,7 @@ export function AmbassadorToolsWorkspace({ data, onOpenTool, onNavigate, onPrepa
         <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5 dark:border-slate-700 dark:bg-slate-900">
           <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-black text-[#9f7d3d]">أولوية اليوم</p><h3 className="mt-1 text-lg font-black">ابدأ بهذه الإحالة</h3></div><button type="button" onClick={() => onNavigate("referrals")} className="text-sm font-black text-[#9f7d3d]">عرض إحالاتي</button></div>
           <div className="mt-3 rounded-2xl bg-[#F7F3EB] p-4 dark:bg-slate-800">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><strong>{followUps[0].name || "إحالة دون اسم"}</strong><p className="mt-1 text-xs text-slate-500 [overflow-wrap:anywhere]">{followUps[0].email || followUps[0].phone || "لا توجد وسيلة تواصل"} · آخر تحديث منذ {daysSince(followUps[0].updatedAt)} يوم</p></div><button type="button" onClick={() => onPrepareFollowUp(followUps[0])} className="rounded-xl bg-[#111827] px-4 py-3 text-sm font-black text-white">جهّز رسالة متابعة</button></div>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div><strong>{followUps[0].name || "إحالة دون اسم"}</strong><p className="mt-1 text-xs text-slate-500 [overflow-wrap:anywhere]">{followUps[0].email || followUps[0].phone || "لا توجد وسيلة تواصل"} · {tr(`آخر تحديث منذ ${daysSince(followUps[0].updatedAt)} يوم`)}</p></div><button type="button" onClick={() => onPrepareFollowUp(followUps[0])} className="rounded-xl bg-[#111827] px-4 py-3 text-sm font-black text-white">جهّز رسالة متابعة</button></div>
           </div>
         </section>
       )}

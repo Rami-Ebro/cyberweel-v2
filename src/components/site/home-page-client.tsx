@@ -1,7 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { publicPageTitle } from "@/lib/public-page-title";
 import { SiteHeader } from "@/components/layout/site-header";
 import { SiteFooter } from "@/components/layout/site-footer";
 import { NavContext } from "@/components/site/nav-context";
@@ -71,7 +72,8 @@ export function HomePageClient({ initialView = "home" }: HomePageClientProps) {
 
 function HomeInner({ initialView }: { initialView: ViewId }) {
   const { view, navigate } = useViewRouter(initialView);
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  useEffect(() => { document.title = publicPageTitle(view, lang); }, [view, lang]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const Current = VIEWS[view] ?? FinalHomeView;
 
