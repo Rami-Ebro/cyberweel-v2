@@ -3,7 +3,7 @@
 import { Languages } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { createPortal } from "react-dom";
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { type DashboardLang, translateDashboardText } from "@/lib/dashboard-i18n";
 import { readLocalStorage, writeLanguagePreference } from "@/lib/browser-storage";
 import { fieldValidationMessage } from "@/lib/form-validation-i18n";
@@ -149,14 +149,18 @@ export function DashboardI18nProvider({ children, initialLang = "ar" }: { childr
   const dir: "rtl" | "ltr" = lang === "ar" ? "rtl" : "ltr";
   const context = useMemo(() => ({ lang, dir, setLang, toggleLang, tr }), [dir, lang, setLang, toggleLang, tr]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.lang = lang;
     root.dir = dir;
-    if (!active) return;
-    root.dataset.dashboardLang = lang;
+    if (!active) {
+      delete root.dataset.dashboardLang;
+      return;
+    }
     if (pathname === "/admin/smart-links") document.title = lang === "en" ? "Smart Link Management · CyberWeel" : "إدارة الروابط الذكية · CyberWeel";
     translateTree(document.body, lang);
+    // Reveal the English dashboard only after its own labels have been translated.
+    root.dataset.dashboardLang = lang;
 
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
@@ -168,11 +172,6 @@ export function DashboardI18nProvider({ children, initialLang = "ar" }: { childr
     observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: attributes });
     return () => observer.disconnect();
   }, [active, dir, lang, pathname]);
-
-  useEffect(() => {
-    if (active) return;
-    delete document.documentElement.dataset.dashboardLang;
-  }, [active]);
 
   // Native browser validation is localized by the current app language, even if
   // the browser's UI uses another locale. Preserve custom business validation.
@@ -209,6 +208,19 @@ export function DashboardI18nProvider({ children, initialLang = "ar" }: { childr
 
   return (
     <DashboardI18nContext.Provider value={context}>
+      {active && lang === "en" ? <>
+        <style>{`
+          html[lang="en"]:not([data-dashboard-lang="en"]) body { visibility: hidden; }
+          [data-dashboard-locale-loading] { display: none; }
+          html[lang="en"]:not([data-dashboard-lang="en"]) [data-dashboard-locale-loading] {
+            visibility: visible; display: grid; place-items: center; position: fixed;
+            inset: 0; z-index: 150; background: #f5f1e8; color: #111827;
+          }
+        `}</style>
+        <div data-dashboard-locale-loading data-no-dashboard-translate role="status" aria-live="polite">
+          Loading your workspace…
+        </div>
+      </> : null}
       {children}
       {active && pathname.startsWith("/partner/dashboard") ? <PartnerHeaderLanguageButton /> : null}
       {active && pathname !== "/login" && pathname !== "/partner" && pathname !== "/ambassador/dashboard" && pathname !== "/ambassador/action-center" && !pathname.startsWith("/admin") && !pathname.startsWith("/client") && !pathname.startsWith("/partner/dashboard") ? (

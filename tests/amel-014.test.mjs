@@ -104,3 +104,10 @@ test("all authored literal messages in audited account, applications, referrals 
   }
   assert.ok(checked>=125,`checked only ${checked} API messages`);
 });
+
+test("English dashboards show an English loading state until their own labels are translated", () => {
+  const provider=read("src/components/dashboard-i18n-provider.tsx");
+  assert.match(provider,/useLayoutEffect\(\(\) => \{[\s\S]*translateTree\(document.body, lang\);[\s\S]*root.dataset.dashboardLang = lang/);
+  assert.match(provider,/html\[lang="en"\]:not\(\[data-dashboard-lang="en"\]\) body \{ visibility: hidden/);
+  assert.match(provider,/Loading your workspace…/);
+});
