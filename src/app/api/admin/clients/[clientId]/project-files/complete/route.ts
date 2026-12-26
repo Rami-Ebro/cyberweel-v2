@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { canAdmin } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
+import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,8 @@ function isVercelBlobUrl(value: string) {
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
-  if (!(await canAdmin(request, "clients"))) {
+  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!(await canAdmin(request, "clients")) || !(await canAdmin(request, "files"))) {
     return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
   }
 

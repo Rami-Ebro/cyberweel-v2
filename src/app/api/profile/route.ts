@@ -1,3 +1,4 @@
+import { requireCurrentPasswordForSensitiveAccountChange } from "@/lib/account-security";
 import { validatePhone } from "@/lib/partner-contact";
 import { db } from "@/lib/db";
 import { PARTNER_SESSION_COOKIE, phoneIdentityCandidates, readPartnerSession } from "@/lib/partner-auth";
@@ -9,7 +10,7 @@ function value(input: unknown, max = 1000) {
 }
 
 export async function GET(request: NextRequest) {
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 
   const user = await db.user.findUnique({
@@ -18,9 +19,11 @@ export async function GET(request: NextRequest) {
       email: true,
       phone: true,
       role: true,
+      isActive: true,
       partner: {
         select: {
           status: true,
+          profileCompletedAt: true,
           age: true,
           educationLevel: true,
           educationSpecialty: true,
@@ -35,6 +38,7 @@ export async function GET(request: NextRequest) {
         select: {
           id: true,
           status: true,
+          profileCompletedAt: true,
           age: true,
           phone: true,
           country: true,
@@ -45,7 +49,7 @@ export async function GET(request: NextRequest) {
       },
     },
   });
-  if (!user) {
+  if (!user?.isActive) {
     return NextResponse.json({ error: "INVALID_ROLE" }, { status: 403 });
   }
 
@@ -79,7 +83,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   if (!hasTrustedOrigin(request)) return invalidOriginResponse();
 
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
 
   const body = await request.json().catch(() => null);
@@ -133,41 +137,68 @@ export async function POST(request: NextRequest) {
   }
 
   if (capability === "AMBASSADOR" && user.ambassador) {
-    const age = Number(body?.age);
-    const priorPhone = user.phone || user.ambassador.phone;
-    const parsedPhone = validatePhone(body?.phone, { required: true, previous: priorPhone });
-    if (!parsedPhone.ok) return NextResponse.json({ error: "INVALID_PHONE" }, { status: 400 });
-    const phone = parsedPhone.phone;
-    const country = value(body?.country);
-    const contactMethod = value(body?.contactMethod);
-    const payoutMethod = value(body?.payoutMethod);
-    const payoutDetails = value(body?.payoutDetails, 2000);
-    if (!Number.isInteger(age) || age < 1 || age > 120 || !phone || !country || !contactMethod || !payoutMethod || !payoutDetails) {
-      return NextResponse.json({ error: "REQUIRED_FIELDS" }, { status: 400 });
+    // Reauthenticate before taking the user-row lock; the rate limiter uses a
+    // separate database operation and must not wait on a held connection.
+    const initialPhone = user.phone || user.ambassador.phone;
+    const initialParsedPhone = validatePhone(body?.phone, { required: true, previous: initialPhone });
+    if (!initialParsedPhone.ok) return NextResponse.json({ error: "INVALID_PHONE" }, { status: 400 });
+    const initialSensitive = initialParsedPhone.phone !== initialPhone ||
+      value(body?.payoutMethod) !== user.ambassador.payoutMethod ||
+      value(body?.payoutDetails, 2000) !== user.ambassador.payoutDetails;
+    const reauthenticated = Boolean(user.ambassador.profileCompletedAt && initialSensitive);
+    const reauthError = "أدخل كلمة المرور الحالية الصحيحة لتغيير رقم الهاتف أو بيانات استلام المكافآت.";
+    if (reauthenticated) {
+      const reauth = await requireCurrentPasswordForSensitiveAccountChange({
+        request, userId: user.id, passwordHash: user.passwordHash,
+        currentPassword: typeof body?.currentPassword === "string" ? body.currentPassword : "",
+        errorMessage: reauthError,
+      });
+      if (reauth) return reauth;
     }
-    if (payoutMethod === "شام كاش") {
-      const shamCashAccount = payoutDetails.split(/\r?\n/).find((line) => line.startsWith("البيانات: "))?.slice("البيانات: ".length).trim() || "";
-      if (!/^\d{16}$/.test(shamCashAccount)) {
-        return NextResponse.json({ error: "INVALID_SHAM_CASH_ACCOUNT" }, { status: 400 });
+    return db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
+      const current = await tx.user.findUnique({ where: { id: user.id }, include: { ambassador: true } });
+      if (!current?.isActive || current.passwordHash !== user.passwordHash || current.ambassador?.status !== "ACTIVE") return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
+      const age = body?.age === undefined && current.ambassador.profileCompletedAt ? current.ambassador.age : Number(body?.age);
+      const priorPhone = current.phone || current.ambassador.phone;
+      const parsedPhone = validatePhone(body?.phone, { required: true, previous: priorPhone });
+      if (!parsedPhone.ok) return NextResponse.json({ error: "INVALID_PHONE" }, { status: 400 });
+      const phone = parsedPhone.phone;
+      const country = value(body?.country);
+      const contactMethod = value(body?.contactMethod);
+      const payoutMethod = value(body?.payoutMethod);
+      const payoutDetails = value(body?.payoutDetails, 2000);
+      if (age === null || !Number.isInteger(age) || age < 1 || age > 120 || !phone || !country || !contactMethod || !payoutMethod || !payoutDetails) {
+        return NextResponse.json({ error: "REQUIRED_FIELDS" }, { status: 400 });
       }
-    }
+      if (payoutMethod === "شام كاش") {
+        const shamCashAccount = payoutDetails.split(/\r?\n/).find((line) => line.startsWith("البيانات: "))?.slice("البيانات: ".length).trim() || "";
+        if (!/^\d{16}$/.test(shamCashAccount)) {
+          return NextResponse.json({ error: "INVALID_SHAM_CASH_ACCOUNT" }, { status: 400 });
+        }
+      }
 
-    const phoneChanged = phone !== priorPhone;
-    const phoneOwner = phoneChanged ? await db.user.findFirst({
-      where: {
-        id: { not: user.id },
-        phone: { in: phoneIdentityCandidates(phone) },
-      },
-      select: { id: true },
-    }) : null;
-    if (phoneOwner) {
-      return NextResponse.json({ error: "PHONE_EXISTS" }, { status: 409 });
-    }
+      const phoneChanged = phone !== priorPhone;
+      const sensitiveChange = phoneChanged || payoutMethod !== current.ambassador.payoutMethod || payoutDetails !== current.ambassador.payoutDetails;
+      // An initially incomplete profile may have been completed concurrently.
+      // Fail closed if the locked snapshot now requires reauthentication.
+      if (current.ambassador.profileCompletedAt && sensitiveChange && !reauthenticated) {
+        return NextResponse.json({ error: reauthError }, { status: 400 });
+      }
+      const phoneOwner = phoneChanged ? await tx.user.findFirst({
+        where: {
+          id: { not: current.id },
+          phone: { in: phoneIdentityCandidates(phone) },
+        },
+        select: { id: true },
+      }) : null;
+      if (phoneOwner) {
+        return NextResponse.json({ error: "PHONE_EXISTS" }, { status: 409 });
+      }
 
-    await db.$transaction([
-      ...(phoneChanged ? [db.user.update({ where: { id: user.id }, data: { phone } })] : []),
-      db.ambassador.update({
-        where: { id: user.ambassador.id },
+      if (phoneChanged) await tx.user.update({ where: { id: current.id }, data: { phone } });
+      await tx.ambassador.update({
+        where: { id: current.ambassador.id },
         data: {
           age,
           ...(phoneChanged ? { phone } : {}),
@@ -175,11 +206,11 @@ export async function POST(request: NextRequest) {
           contactMethod,
           payoutMethod,
           payoutDetails,
-          profileCompletedAt: new Date(),
+          profileCompletedAt: current.ambassador.profileCompletedAt ?? new Date(),
         },
-      }),
-    ]);
-    return NextResponse.json({ ok: true, redirectTo: "/ambassador/dashboard" });
+      });
+      return NextResponse.json({ ok: true, redirectTo: "/ambassador/dashboard" });
+    });
   }
 
   return NextResponse.json({ error: "INVALID_ROLE" }, { status: 403 });

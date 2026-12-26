@@ -13,7 +13,7 @@ function downloadName(value: string) {
 }
 
 export async function GET(request: NextRequest, context: RouteContext) {
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
 
   const { fileId } = await context.params;

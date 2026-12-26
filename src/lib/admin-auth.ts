@@ -1,6 +1,4 @@
 import {
-  createHmac,
-  randomBytes,
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
@@ -12,23 +10,6 @@ import { ADMIN_PERMISSIONS } from "@/lib/admin-permissions";
 
 export const ADMIN_SESSION_COOKIE = "cw_admin_session";
 
-export const SESSION_TTL_SECONDS = 12 * 60 * 60;
-export const REMEMBERED_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
-
-function getSessionSecret(): string {
-  const secret = process.env.ADMIN_SESSION_SECRET;
-  if (!secret || secret.length < 32) {
-    throw new Error(
-      "ADMIN_SESSION_SECRET is missing or too short (minimum 32 characters).",
-    );
-  }
-  return secret;
-}
-
-function sign(payload: string): string {
-  return createHmac("sha256", getSessionSecret()).update(payload).digest("hex");
-}
-
 function safeEqual(a: string, b: string): boolean {
   const aBuffer = Buffer.from(a);
   const bBuffer = Buffer.from(b);
@@ -39,32 +20,10 @@ function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(aBuffer, bBuffer);
 }
 
-export function createSessionToken(ttlSeconds = SESSION_TTL_SECONDS): string {
-  const expiresAt = Date.now() + ttlSeconds * 1000;
-  const payload = `${expiresAt}.${randomBytes(16).toString("hex")}`;
-  return `${payload}.${sign(payload)}`;
-}
-
-export function verifySessionToken(token: string | undefined): boolean {
-  if (!token) return false;
-
-  const lastDot = token.lastIndexOf(".");
-  if (lastDot <= 0) return false;
-
-  const payload = token.slice(0, lastDot);
-  const signature = token.slice(lastDot + 1);
-
-  if (!safeEqual(signature, sign(payload))) return false;
-
-  const expiresAt = Number(payload.split(".")[0]);
-  return Number.isFinite(expiresAt) && Date.now() < expiresAt;
-}
-
 export async function hasAdminSession(): Promise<boolean> {
   const cookieStore = await cookies();
-  if (verifySessionToken(cookieStore.get(ADMIN_SESSION_COOKIE)?.value)) return true;
 
-  const unifiedSession = readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
+  const unifiedSession = await readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
   if (!unifiedSession) return false;
 
   const user = await db.user.findUnique({
@@ -91,12 +50,7 @@ export type AdminShellAccess = {
 export async function getAdminShellAccess(): Promise<AdminShellAccess | null> {
   const cookieStore = await cookies();
 
-  // The legacy signed admin cookie represents the historical owner session.
-  if (verifySessionToken(cookieStore.get(ADMIN_SESSION_COOKIE)?.value)) {
-    return { isOwner: true, permissions: [...ADMIN_PERMISSIONS] };
-  }
-
-  const unifiedSession = readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
+  const unifiedSession = await readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
   if (!unifiedSession) return null;
 
   const user = await db.user.findUnique({
@@ -132,9 +86,8 @@ export async function requireAdminShellAccess(): Promise<AdminShellAccess> {
 
 export async function isOwnerSession(): Promise<boolean> {
   const cookieStore = await cookies();
-  if (verifySessionToken(cookieStore.get(ADMIN_SESSION_COOKIE)?.value)) return true;
 
-  const unifiedSession = readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
+  const unifiedSession = await readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
   if (!unifiedSession) return false;
   const user = await db.user.findUnique({
     where: { id: unifiedSession.userId },
@@ -158,9 +111,8 @@ export async function isOwnerSession(): Promise<boolean> {
 
 export async function hasAdminPermission(permission: string): Promise<boolean> {
   const cookieStore = await cookies();
-  if (verifySessionToken(cookieStore.get(ADMIN_SESSION_COOKIE)?.value)) return true;
 
-  const unifiedSession = readPartnerSession(
+  const unifiedSession = await readPartnerSession(
     cookieStore.get(PARTNER_SESSION_COOKIE)?.value,
   );
   if (!unifiedSession) return false;

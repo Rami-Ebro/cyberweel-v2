@@ -81,14 +81,13 @@ type Partner = {
   assignments: PartnerProject[];
 };
 
-type ReferralOwner = { user: { name: string | null; email: string } };
+type ReferralOwner = { user: { name: string | null } };
 type Client = { id: string; name: string | null; email: string; company: string | null };
 type Referral = {
   id: string;
   name: string | null;
-  email: string | null;
-  phone: string | null;
   status: ReferralStatus;
+  source: string | null;
   createdAt: string;
   partner: ReferralOwner | null;
   ambassador: ReferralOwner | null;
@@ -171,7 +170,7 @@ const paymentLabel: Record<PaymentStatus, string> = {
 
 function referralOwner(item: Referral) {
   const user = item.partner?.user || item.ambassador?.user;
-  return user?.name || user?.email || "إحالة مباشرة";
+  return user?.name || (item.source === "AMBASSADOR" ? "سفير" : item.source === "PARTNER" ? "شريك" : "إحالة مباشرة");
 }
 
 function toList(value: FormDataEntryValue | null) {
@@ -407,14 +406,9 @@ export default function AdminPartnersPage() {
           title: form.get("title"),
           description: form.get("description"),
           agreementDetails: form.get("agreementDetails"),
-          financialPlan: form.get("financialPlan"),
-          currency: form.get("currency"),
-          stages: form.get("stages"),
           links: toList(form.get("links")),
           notes: form.get("notes"),
           partnerIds: form.getAll("partnerIds").map(String).filter(Boolean),
-          projectStatus: form.get("projectStatus"),
-          progress: Number(form.get("progress")),
           dueAt: form.get("dueAt") || null,
         }),
       });
@@ -453,6 +447,7 @@ export default function AdminPartnersPage() {
       setMessage(dashboardErrorMessage(data.error, "تعذر حفظ الحساب"));
       return;
     }
+    if (data.reauthenticate) { router.replace("/login"); router.refresh(); return; }
     setAdmin(data.admin);
     setMessage("تم حفظ بيانات حساب الإدارة بنجاح");
     const current = formElement.elements.namedItem("currentPassword") as HTMLInputElement | null;
@@ -575,7 +570,9 @@ export default function AdminPartnersPage() {
                   )}
                 </div>
                 <div className="mt-5 grid gap-3">
-                  {latestReferrals.length ? (
+                  {!canSeeReferrals ? (
+                    <p className="text-slate-500">عرض تفاصيل الإحالات يتطلب صلاحية إدارة الإحالات.</p>
+                  ) : latestReferrals.length ? (
                     latestReferrals.map((item) => (
                       <div
                         key={item.id}
@@ -868,7 +865,7 @@ export default function AdminPartnersPage() {
                                   <input name="title" required defaultValue={project.title} className="field" />
                                 </Field>
                                 <Field label="الحالة">
-                                  <select name="projectStatus" defaultValue={project.clientStatus} className="field">
+                                  <select name="projectStatus" defaultValue={project.clientStatus} disabled className="field">
                                     <option value="PLANNING">التخطيط</option>
                                     <option value="IN_PROGRESS">قيد التنفيذ</option>
                                     <option value="REVIEW">قيد المراجعة</option>
@@ -878,13 +875,13 @@ export default function AdminPartnersPage() {
                                   </select>
                                 </Field>
                                 <Field label="نسبة التقدم">
-                                  <input name="progress" type="number" min="0" max="100" required defaultValue={project.progress} className="field" />
+                                  <input name="progress" type="number" min="0" max="100" readOnly defaultValue={project.progress} className="field" />
                                 </Field>
                                 <Field label="موعد التسليم">
                                   <DateInput name="dueAt" defaultValue={project.dueAt?.slice(0, 10) || ""} className="field" />
                                 </Field>
                                 <Field label="العملة">
-                                  <select name="currency" defaultValue={project.projectCurrency || "USD"} className="field">
+                                  <select name="currency" defaultValue={project.projectCurrency || "USD"} disabled className="field">
                                     {["USD", "EUR", "SYP", "TRY"].map((currency) => <option key={currency}>{currency}</option>)}
                                   </select>
                                 </Field>
@@ -895,10 +892,10 @@ export default function AdminPartnersPage() {
                                   <textarea name="agreementDetails" rows={4} defaultValue={project.agreementDetails || ""} className="field" />
                                 </Field>
                                 <Field label="الخطة المالية" wide>
-                                  <textarea name="financialPlan" rows={3} defaultValue={project.financialPlan || ""} className="field" />
+                                  <textarea name="financialPlan" readOnly rows={3} defaultValue={project.financialPlan || ""} className="field" />
                                 </Field>
                                 <Field label="مراحل المشروع" wide>
-                                  <textarea name="stages" rows={4} defaultValue={project.stages || ""} className="field" />
+                                  <textarea name="stages" readOnly rows={4} defaultValue={project.stages || ""} className="field" />
                                 </Field>
                                 <Field label="روابط المشروع — رابط في كل سطر" wide>
                                   <textarea name="links" rows={3} dir="ltr" defaultValue={project.links.join("\n")} className="field text-left" />
@@ -906,6 +903,7 @@ export default function AdminPartnersPage() {
                                 <Field label="ملاحظات داخلية — لا تظهر للعميل" wide>
                                   <textarea name="notes" rows={3} defaultValue={project.notes || ""} className="field" />
                                 </Field>
+                                <p className="text-sm text-slate-500 md:col-span-2">تُدار الحالة ونسبة الإنجاز والمراحل والمبالغ من خطة التنفيذ. عملة المشروع مقفلة بعد الإنشاء.</p>
                                 <button disabled={updatingId === project.id} className="rounded-xl bg-[#111827] px-5 py-3 font-black text-white disabled:opacity-50 md:col-span-2">
                                   {updatingId === project.id ? "جارٍ الحفظ..." : "حفظ تعديلات المشروع"}
                                 </button>

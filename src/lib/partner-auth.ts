@@ -27,30 +27,59 @@ export function verifyPassword(password: string, stored: string): boolean {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-export function createPartnerSession(userId: string, remember = false): string {
-  const maxAge = remember ? REMEMBERED_SESSION_MAX_AGE : BROWSER_SESSION_MAX_AGE;
-  const expiresAt = Math.floor(Date.now() / 1000) + maxAge;
-  const nonce = randomBytes(16).toString("base64url");
-  const payload = Buffer.from(JSON.stringify({ userId, expiresAt, nonce })).toString("base64url");
-  const signature = createHmac("sha256", secret()).update(payload).digest("base64url");
-  return `${payload}.${signature}`;
+// Keep a server-side credential binding, not the password hash or raw bearer token.
+function passwordBinding(passwordHash: string | null) {
+  return createHmac("sha256", secret()).update("auth-session-password-v1\0").update(passwordHash ?? "").digest("hex");
 }
 
-export function readPartnerSession(token?: string | null): { userId: string } | null {
-  if (!token) return null;
-  const [payload, signature] = token.split(".");
-  if (!payload || !signature) return null;
-  const expected = createHmac("sha256", secret()).update(payload).digest("base64url");
-  const left = Buffer.from(signature);
-  const right = Buffer.from(expected);
-  if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
-  try {
-    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    if (!parsed.userId || parsed.expiresAt < Math.floor(Date.now() / 1000)) return null;
-    return { userId: parsed.userId };
-  } catch {
-    return null;
-  }
+function isSessionToken(token: string | null | undefined): token is string {
+  // Old signed tokens cannot be revoked; deliberately require a fresh login.
+  return typeof token === "string" && /^[0-9a-f]{64}$/.test(token);
+}
+
+export async function createPartnerSession(userId: string, remember: boolean, verifiedPasswordHash: string | null): Promise<string | null> {
+  const { db } = await import("@/lib/db");
+  const maxAge = remember ? REMEMBERED_SESSION_MAX_AGE : BROWSER_SESSION_MAX_AGE;
+  const token = randomBytes(32).toString("hex");
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { role: true, isActive: true, passwordHash: true, adminProfile: { select: { isActive: true } }, partner: { select: { status: true } }, ambassador: { select: { status: true } } },
+    });
+    if (!user?.isActive || user.passwordHash !== verifiedPasswordHash || user.adminProfile?.isActive === false ||
+        (user.role === "PARTNER" && user.partner?.status !== "ACTIVE") ||
+        (user.role === "AMBASSADOR" && user.ambassador?.status !== "ACTIVE")) return null;
+    const expiresAt = new Date(Date.now() + maxAge * 1000);
+    await tx.authSession.create({
+      data: { tokenHash: fingerprint(token), userId, passwordBinding: passwordBinding(verifiedPasswordHash), expiresAt },
+    });
+    // Bound stale cleanup to the user's rows; never revoke another valid device.
+    await tx.authSession.deleteMany({ where: { userId, expiresAt: { lte: new Date() } } });
+    return token;
+  });
+}
+
+export async function readPartnerSession(token?: string | null): Promise<{ userId: string } | null> {
+  if (!isSessionToken(token)) return null;
+  const { db } = await import("@/lib/db");
+  const session = await db.authSession.findUnique({
+    where: { tokenHash: fingerprint(token) },
+    select: { userId: true, passwordBinding: true, expiresAt: true, user: { select: { role: true, isActive: true, passwordHash: true, adminProfile: { select: { isActive: true } }, partner: { select: { status: true } }, ambassador: { select: { status: true } } } } },
+  });
+  if (!session || session.expiresAt <= new Date() || !session.user.isActive || session.user.adminProfile?.isActive === false ||
+      (session.user.role === "PARTNER" && session.user.partner?.status !== "ACTIVE") ||
+      (session.user.role === "AMBASSADOR" && session.user.ambassador?.status !== "ACTIVE")) return null;
+  const actual = Buffer.from(session.passwordBinding);
+  const expected = Buffer.from(passwordBinding(session.user.passwordHash));
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+  return { userId: session.userId };
+}
+
+export async function revokePartnerSession(token?: string | null): Promise<void> {
+  if (!isSessionToken(token)) return;
+  const { db } = await import("@/lib/db");
+  await db.authSession.deleteMany({ where: { tokenHash: fingerprint(token) } });
 }
 
 export function normalizeEmail(value: string): string {

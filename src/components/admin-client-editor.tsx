@@ -125,6 +125,7 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
       [...formData.entries()].filter(([key]) => key !== "attachments" && key !== "links"),
     );
     values.links = formData.getAll("links").map(String).filter(Boolean);
+    if (method === "PATCH") for (const key of ["currency", "financialPlan", "stages", "status", "progress"]) delete values[key];
 
     setSaving(true);
     setNotice("");
@@ -444,10 +445,11 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
                     <textarea name="notes" defaultValue={project.notes || ""} placeholder="لا تظهر هذه الملاحظات للعميل" rows={3} className="field font-normal" />
                   </label>
                   <div className="grid gap-3 md:grid-cols-3">
-                    <label className="grid gap-2 font-bold">حالة المشروع<select name="status" defaultValue={project.status} className="field font-normal">{projectStatuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-                    <label className="grid gap-2 font-bold">نسبة الإنجاز<input name="progress" type="number" min={0} max={100} defaultValue={project.progress} className="field font-normal" /></label>
+                    <label className="grid gap-2 font-bold">حالة المشروع<select name="status" defaultValue={project.status} disabled className="field font-normal">{projectStatuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                    <label className="grid gap-2 font-bold">نسبة الإنجاز<input name="progress" type="number" min={0} max={100} defaultValue={project.progress} readOnly className="field font-normal" /></label>
                     <ProjectDueDateInput value={project.dueAt} />
                   </div>
+                  <p className="text-sm text-slate-500">تُدار الحالة ونسبة الإنجاز والمراحل والمبالغ من خطة التنفيذ. عملة المشروع مقفلة بعد الإنشاء.</p>
                   <SaveButton saving={saving} label="حفظ بيانات المشروع" />
                 </form>
               </details>
@@ -605,11 +607,11 @@ function ProjectCoreFields({ project }: { project?: Project }) {
     </label>
     <label className="grid gap-2 font-bold">
       الخطة المالية
-      <textarea name="financialPlan" defaultValue={project?.financialPlan || ""} placeholder="قيمة الاتفاق، الدفعات، ومواعيدها" rows={4} className="field font-normal" />
+      <textarea name="financialPlan" readOnly={Boolean(project)} defaultValue={project?.financialPlan || ""} placeholder="قيمة الاتفاق، الدفعات، ومواعيدها" rows={4} className="field font-normal" />
     </label>
     <label className="grid gap-2 font-bold">
       العملة
-      <select name="currency" defaultValue={project?.currency || "USD"} required className="field font-normal">
+      <select name="currency" defaultValue={project?.currency || "USD"} disabled={Boolean(project)} required className="field font-normal">
         <option value="USD">دولار</option>
         <option value="EUR">يورو</option>
         <option value="SYP">ليرة سورية</option>
@@ -618,7 +620,7 @@ function ProjectCoreFields({ project }: { project?: Project }) {
     </label>
     <label className="grid gap-2 font-bold">
       مراحل المشروع
-      <textarea name="stages" defaultValue={project?.stages || ""} placeholder={"اكتب كل مرحلة في سطر مستقل\nمثال: التحليل\nالتصميم\nالتنفيذ"} rows={5} className="field font-normal" />
+      <textarea name="stages" readOnly={Boolean(project)} defaultValue={project?.stages || ""} placeholder={"اكتب كل مرحلة في سطر مستقل\nمثال: التحليل\nالتصميم\nالتنفيذ"} rows={5} className="field font-normal" />
     </label>
   </>;
 }

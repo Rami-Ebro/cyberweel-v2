@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { clientAccessWhere } from "@/lib/user-identity";
 
 export async function POST(request: NextRequest) {
-  const session = readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
   if (!session) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
 
   const client = await db.user.findFirst({

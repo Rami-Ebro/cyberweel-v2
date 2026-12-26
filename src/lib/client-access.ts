@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
 
 async function clientAccessFromToken(token?: string | null) {
-  const session = readPartnerSession(token);
+  const session = await readPartnerSession(token);
   if (!session) return null;
   return db.user.findFirst({
     where: {

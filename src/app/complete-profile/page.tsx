@@ -293,6 +293,7 @@ export default function CompleteProfilePage() {
               <label className="grid gap-2 text-sm font-black sm:col-span-2">الخبرة المهنية<textarea required name="experience" maxLength={5000} rows={5} defaultValue={profile.experience || ""} className="rounded-xl border border-slate-200 px-4 py-3 outline-none transition focus:border-[#bd9850] focus:ring-4 focus:ring-[#bd9850]/10" /></label>
             </>}
           </div>
+          {isAmbassador && profile.profileCompletedAt && <label className="mt-4 grid gap-2 text-sm font-black">{lang === "ar" ? "كلمة المرور الحالية لحساب CyberWeel (عند تغيير رقم الهاتف أو بيانات الاستلام)" : "Current CyberWeel password (when changing your phone or payout details)"}<input name="currentPassword" type="password" autoComplete="current-password" maxLength={256} className="rounded-xl border border-slate-200 px-4 py-3" /></label>}
           <button disabled={saving} className="mt-6 w-full rounded-2xl bg-[#101827] px-6 py-4 font-black text-white transition hover:bg-[#bd9850] hover:text-slate-950 disabled:opacity-60">{saving ? (qrFile ? "جارٍ رفع QR وحفظ الملف..." : "جارٍ حفظ الملف...") : "حفظ وبدء العمل"}</button>
           {message && <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-700">{message}</p>}
         </div>

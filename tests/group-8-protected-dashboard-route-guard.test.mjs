@@ -35,7 +35,7 @@ test("admin layout requires a real server-side admin session before rendering", 
   assert.ok(adminLayout.includes("<AdminShellAccessProvider access={access}>"));
   assert.ok(adminAuth.includes("export async function requireAdminShellAccess"));
   assert.ok(adminAuth.includes("export async function getAdminShellAccess"));
-  assert.ok(adminAuth.includes("verifySessionToken(cookieStore.get(ADMIN_SESSION_COOKIE)?.value)"), "legacy owner session must remain supported");
+  assert.ok(!adminAuth.includes("verifySessionToken(cookieStore.get(ADMIN_SESSION_COOKIE)?.value)"), "legacy unrevocable owner session must not grant access");
   assert.ok(adminAuth.includes("readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value)"), "unified account session must remain supported");
   assert.ok(adminAuth.includes('user.role !== "ADMIN"'));
   assert.ok(adminAuth.includes("!user.isActive"));
@@ -47,7 +47,7 @@ test("client routes validate the signed unified session and client capability on
   assert.ok(clientLayout.includes("await currentClientAccessFromCookies()"));
   assert.ok(clientLayout.includes('redirect("/login?next=/client/dashboard")'));
   assert.ok(clientAccess.includes("export async function currentClientAccessFromCookies"));
-  assert.ok(clientAccess.includes("readPartnerSession(token)"));
+  assert.ok(clientAccess.includes("await readPartnerSession(token)"));
   assert.ok(clientAccess.includes("isActive: true"));
   assert.ok(clientAccess.includes('OR: [{ role: "CLIENT" }, { clientEnabled: true }]'));
 });

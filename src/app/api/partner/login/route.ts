@@ -107,10 +107,12 @@ export async function POST(request: NextRequest) {
           ? "/ambassador/dashboard"
           : "/partner/dashboard";
 
+  const token = await createPartnerSession(user.id, remember, user.passwordHash);
+  if (!token) return NextResponse.json({ error: "بيانات الدخول غير صحيحة" }, { status: 401 });
   const response = NextResponse.json({ ok: true, role: user.role, redirectTo });
   response.cookies.set(
     PARTNER_SESSION_COOKIE,
-    createPartnerSession(user.id, remember),
+    token,
     partnerSessionCookieOptions(remember),
   );
   return response;

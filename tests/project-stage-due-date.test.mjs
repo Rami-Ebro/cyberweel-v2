@@ -9,7 +9,8 @@ const clientDashboardRoute = await readFile(new URL("../src/app/api/client/dashb
 
 test("new projects create the first-stage invoice due on the project creation date", () => {
   assert.match(projectRoute, /await createFirstStageInvoice\(tx, project, firstStage\)/);
-  assert.match(clientAdminRoute, /await createFirstStageInvoice\(tx, created, firstStage\)/);
+  assert.match(clientAdminRoute, /return createCanonicalProject\(new NextRequest/);
+  assert.match(clientAdminRoute, /body: JSON.stringify\(\{ ...body, clientId \}\)/);
   assert.match(firstStageInvoice, /await tx\.clientInvoice\.create\(\{/);
   assert.match(firstStageInvoice, /status: "DUE"/);
   assert.match(firstStageInvoice, /dueAt: project\.createdAt/);

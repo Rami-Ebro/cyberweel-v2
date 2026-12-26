@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardEntryPage() {
   const cookieStore = await cookies();
-  const session = readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
+  const session = await readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
 
   if (!session) redirect("/login?next=/dashboard");
 

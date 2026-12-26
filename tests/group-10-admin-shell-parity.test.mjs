@@ -10,8 +10,8 @@ test("Group 10 resolves admin shell access on the server and provides it once at
   assert.match(layout, /requireAdminShellAccess/);
   assert.match(layout, /AdminShellAccessProvider access=\{access\}/);
   assert.match(auth, /getAdminShellAccess/);
-  assert.match(auth, /verifySessionToken\(cookieStore\.get\(ADMIN_SESSION_COOKIE\)/);
-  assert.match(auth, /return \{ isOwner: true, permissions: \[\.\.\.ADMIN_PERMISSIONS\] \}/);
+  assert.doesNotMatch(auth, /verifySessionToken\(cookieStore\.get\(ADMIN_SESSION_COOKIE\)/);
+  assert.match(auth, /user\.adminProfile\.isOwner/);
   assert.match(auth, /user\.adminProfile\.permissions\.filter/);
 });
 

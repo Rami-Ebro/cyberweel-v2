@@ -48,8 +48,8 @@ function referralPayload(referral: ReferralResult) {
 }
 
 const referralInclude = {
-  ambassador: { include: { user: { select: { name: true, email: true } } } },
-  partner: { include: { user: { select: { name: true, email: true } } } },
+  ambassador: { select: { user: { select: { name: true, email: true } } } },
+  partner: { select: { user: { select: { name: true, email: true } } } },
   updatedBy: { select: { name: true, email: true } },
   convertedClient: { select: { id: true, name: true, email: true } },
   clientProject: {
