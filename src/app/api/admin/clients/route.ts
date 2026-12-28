@@ -2,6 +2,7 @@ import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { canAdmin } from "@/lib/admin-permissions";
+import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
 import { hashPassword, normalizeEmail, phoneIdentityCandidates } from "@/lib/partner-auth";
 import { sendClientInvitation } from "@/lib/client-invitation";
 import { formatAmbassadorReferralCode } from "@/lib/partner-referral";
@@ -77,6 +78,8 @@ export async function GET(request: NextRequest) {
   });
 }
 
+class ReferralConversionConflict extends Error {}
+
 export async function POST(request: NextRequest) {
   if (!(await canAdmin(request, "clients"))) {
     return NextResponse.json({ error: "لا تملك صلاحية إدارة العملاء" }, { status: 403 });
@@ -94,6 +97,15 @@ export async function POST(request: NextRequest) {
   const internalNotes = typeof body?.internalNotes === "string" ? body.internalNotes.trim() : "";
   const password = typeof body?.password === "string" ? body.password : "";
   const referralId = typeof body?.referralId === "string" ? body.referralId : "";
+  let expectedUpdatedAt: Date | null = null;
+  if (referralId) {
+    if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+    if (!(await canAdmin(request, "referrals"))) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+    expectedUpdatedAt = typeof body?.expectedUpdatedAt === "string" ? new Date(body.expectedUpdatedAt) : null;
+    if (!expectedUpdatedAt || !Number.isFinite(expectedUpdatedAt.getTime()) || expectedUpdatedAt.toISOString() !== body.expectedUpdatedAt) {
+      return NextResponse.json({ error: "INVALID_REVISION" }, { status: 400 });
+    }
+  }
   const sendInvite = body?.sendInvite === true;
   const confirmPhoneDuplicate = body?.confirmPhoneDuplicate === true;
   const isActive = body?.isActive !== false;
@@ -128,11 +140,15 @@ export async function POST(request: NextRequest) {
     referralId
       ? db.partnerReferral.findUnique({
           where: { id: referralId },
-          select: { id: true, status: true, adminDecision: true, convertedClientId: true },
+          select: { id: true, status: true, adminDecision: true, convertedClientId: true, updatedAt: true },
         })
       : null,
     findNameConflict(name),
   ]);
+
+  if (referralId && (!referral || referral.updatedAt.getTime() !== expectedUpdatedAt?.getTime())) {
+    return NextResponse.json({ error: "EDIT_CONFLICT" }, { status: 409 });
+  }
 
   if (emailOwner?.adminProfile || emailOwner?.role === "ADMIN") {
     return NextResponse.json({ error: "البريد مرتبط بحساب إدارة ولا يمكن تحويله لعميل" }, { status: 409 });
@@ -223,16 +239,23 @@ export async function POST(request: NextRequest) {
             },
           });
 
-      if (referralId) {
-        await tx.partnerReferral.update({
-          where: { id: referralId },
+      if (referralId && expectedUpdatedAt) {
+        // Atomic revision + approval guard. A concurrent admin edit or
+        // conversion rolls back the client write, without sending an invite.
+        const converted = await tx.partnerReferral.updateMany({
+          where: {
+            id: referralId, updatedAt: expectedUpdatedAt,
+            status: { in: ["INTERESTED", "CONVERTED"] }, adminDecision: "ACCEPTED", convertedClientId: null,
+          },
           data: {
             status: "CONVERTED",
             adminDecision: "CONVERTED_TO_CLIENT",
             convertedClientId: savedClient.id,
             convertedAt: new Date(),
+            updatedAt: new Date(Math.max(Date.now(), expectedUpdatedAt.getTime() + 1)),
           },
         });
+        if (converted.count !== 1) throw new ReferralConversionConflict();
       }
       return savedClient;
     });
@@ -259,6 +282,7 @@ export async function POST(request: NextRequest) {
       { status: emailOwner ? 200 : 201 },
     );
   } catch (error) {
+    if (error instanceof ReferralConversionConflict) return NextResponse.json({ error: "EDIT_CONFLICT" }, { status: 409 });
     console.error("[admin-clients] Failed to save client", error);
     return NextResponse.json({ error: "تعذر حفظ العميل" }, { status: 409 });
   }

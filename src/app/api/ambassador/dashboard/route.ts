@@ -30,9 +30,7 @@ type PaymentProof = {
 type ReferralProjectSnapshot = {
   title: string;
   currency: string;
-  financialPlan: string | null;
   ambassadorRewardRate: { toString(): string } | null;
-  projectStages: Array<{ amount: { toString(): string } }>;
 };
 
 async function dashboardAmbassador(request: NextRequest) {
@@ -124,7 +122,7 @@ export async function GET(request: NextRequest) {
   }
 
   const month = utcMonthRange();
-  const [rawReferrals, rawRewards, configuredRewardLevels, successfulProjectsThisMonth] = await Promise.all([
+  const [rawReferrals, rawRewards, configuredRewardLevels] = await Promise.all([
     db.partnerReferral.findMany({
       where: { ambassadorId: user.ambassador!.id },
       orderBy: { createdAt: "desc" },
@@ -133,9 +131,7 @@ export async function GET(request: NextRequest) {
           select: {
             title: true,
             currency: true,
-            financialPlan: true,
             ambassadorRewardRate: true,
-            projectStages: { select: { amount: true } },
           },
         },
       },
@@ -152,27 +148,15 @@ export async function GET(request: NextRequest) {
       },
     }),
     db.ambassadorRewardLevel.findMany({ where: { isActive: true }, orderBy: { minSuccessfulReferrals: "asc" } }),
-    db.ambassadorReward.findMany({
-      where: {
-        ambassadorId: user.ambassador!.id,
-        status: { in: ["EARNED", "PAID"] },
-        earnedAt: { gte: month.start, lt: month.end },
-      },
-      select: { projectId: true },
-      distinct: ["projectId"],
-    }),
   ]);
-  const successfulThisMonth = successfulProjectsThisMonth.length;
-  const successfulReferralIds = new Set(
-    rawRewards
-      .filter((reward) =>
-        ["EARNED", "PAID"].includes(reward.status) &&
-        reward.earnedAt &&
-        reward.earnedAt >= month.start &&
-        reward.earnedAt < month.end,
-      )
-      .map((reward) => reward.referralId),
+  // The full authorized ledger is already loaded for exact currency balances.
+  // Reuse the same month's rows instead of a second distinct-project DB query.
+  const monthlySuccessfulRewards = rawRewards.filter(reward =>
+    ["EARNED", "PAID"].includes(reward.status) && reward.earnedAt &&
+    reward.earnedAt >= month.start && reward.earnedAt < month.end,
   );
+  const successfulThisMonth = new Set(monthlySuccessfulRewards.map(reward => reward.projectId)).size;
+  const successfulReferralIds = new Set(monthlySuccessfulRewards.map(reward => reward.referralId));
   const rewardLevels = configuredRewardLevels.length ? configuredRewardLevels : DEFAULT_AMBASSADOR_REWARD_LEVELS;
   const referrals = rawReferrals.map((rawReferral) => {
     const referral = serializeReferral(rawReferral);

@@ -2,7 +2,7 @@
 
 import { confirmDashboardAction } from "@/lib/dashboard-confirmation";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, ChevronDown, ExternalLink, FileUp, Pencil, RotateCcw, Trash2, UserRoundCheck } from "lucide-react";
 import { DateInput } from "@/components/ui/date-input";
 import { DateText } from "@/components/ui/date-text";
@@ -92,8 +92,9 @@ function emptyDraft(currency: string): Draft {
   return { partnerId: "", tasks: "", deliverables: "", feeAmount: "", feeCurrency: currency || "USD", dueAt: "" };
 }
 
-export function StagePartnerAssignmentManager({ projectId }: { projectId: string }) {
-  const [open, setOpen] = useState(false);
+export function StagePartnerAssignmentManager({ projectId, initialOpen = false }: { projectId: string; initialOpen?: boolean }) {
+  const [open, setOpen] = useState(initialOpen);
+  const loadInFlight = useRef(false);
   const [data, setData] = useState<Payload | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
@@ -101,6 +102,8 @@ export function StagePartnerAssignmentManager({ projectId }: { projectId: string
   const [message, setMessage] = useState("");
 
   async function load() {
+    if (loadInFlight.current) return;
+    loadInFlight.current = true;
     setMessage("");
     try {
       const response = await fetch(`/api/admin/stage-partner-assignments?projectId=${encodeURIComponent(projectId)}`, { cache: "no-store" });
@@ -114,8 +117,15 @@ export function StagePartnerAssignmentManager({ projectId }: { projectId: string
       });
     } catch {
       setMessage("تعذر الاتصال بخدمة إسناد شركاء التنفيذ");
+    } finally {
+      loadInFlight.current = false;
     }
   }
+
+  useEffect(() => {
+    if (initialOpen) void Promise.resolve().then(() => load());
+    // The initial expansion is fixed for this mounted editor.
+  }, [initialOpen]);
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);

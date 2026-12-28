@@ -1,5 +1,7 @@
 "use client";
 
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { readSessionStorage, removeSessionStorage, writeSessionStorage } from "@/lib/browser-storage";
@@ -41,8 +43,7 @@ export function PartnerDeliveryFeedback() {
     };
 
     scan();
-    const observer = new MutationObserver(scan);
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const observer = observeDashboardDom(scan, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   }, []);
 

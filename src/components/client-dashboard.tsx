@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchDashboardAuth } from "@/lib/dashboard-request";
+
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BarChart3, Bell, BriefcaseBusiness, FileText, Home, LogOut, Mail, Pencil, ReceiptText, RefreshCw, Send, UserCog } from "lucide-react";
@@ -198,7 +200,7 @@ export function ClientDashboard({
   }
 
   async function logout() {
-    await fetch("/api/partner/logout", { method: "POST" });
+    await fetchDashboardAuth("/api/partner/logout", { method: "POST" });
     router.replace("/login");
     router.refresh();
   }

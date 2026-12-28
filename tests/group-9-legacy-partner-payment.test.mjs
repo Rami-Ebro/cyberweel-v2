@@ -5,6 +5,8 @@ import { runInNewContext } from "node:vm";
 import test from "node:test";
 import ts from "typescript";
 import { Prisma } from "@prisma/client";
+import * as projectPagination from "../src/lib/project-pagination.ts";
+import * as projectEditRevision from "../src/lib/project-edit-revision.ts";
 import { NextRequest, NextResponse } from "next/server.js";
 import { legacyPartnerPaymentError } from "../src/lib/legacy-partner-payment-policy.ts";
 
@@ -37,6 +39,8 @@ const fail = () => assert.fail("Unexpected external call");
 function dependencies(db, audit = [], access = { userId: "admin-1", isOwner: true, permissions: [] }) {
   const deps = {
     "@/lib/db": { db },
+    "@/lib/project-pagination": projectPagination,
+    "@/lib/project-edit-revision": projectEditRevision,
     "@/lib/admin-permissions": { currentAdminAccess: async () => access, canAdmin: async () => Boolean(access) },
     "@/lib/admin-audit": { writeAdminAudit: async (_tx, event) => audit.push(event) },
     "@/lib/client-invitation": { sendClientInvitation: fail },
@@ -59,13 +63,13 @@ function dependencies(db, audit = [], access = { userId: "admin-1", isOwner: tru
 const legacyBody = { entity: "project", clientId: "client-1", partnerIds: ["partner-1"], title: "Local regression", projectStatus: "PLANNING", feeAmount: "100", feeCurrency: "USD", currency: "USD", progress: 0 };
 function legacyStore() {
   const writes = [], audit = [], assignments = [];
-  const project = { id: "project-1", clientId: "client-1", title: "Existing", status: "PLANNING", progress: 0, currency: "USD", dueAt: null, financialPlan: null, stages: null, _count: { projectStages: 0 }, partnerAssignments: [] };
+  const project = { id: "project-1", clientId: "client-1", updatedAt: new Date("2026-08-01T00:00:00Z"), title: "Existing", status: "PLANNING", progress: 0, currency: "USD", dueAt: null, financialPlan: null, stages: null, _count: { projectStages: 0 }, partnerAssignments: [] };
   const create = (model, data) => { writes.push({ model, data: json(data) }); return { id: `${model}-${writes.length}`, ...data }; };
   const db = {
     $queryRaw: async () => [],
     user: { findFirst: async () => ({ id: "client-1" }) },
     partner: { findMany: async ({ where }) => where.id.in.map((id) => ({ id })), count: async ({ where }) => where.id.in.length, findUnique: async () => ({ id: "partner-1", status: "ACTIVE", user: { isActive: true } }) },
-    clientProject: { findUnique: async () => project, findFirst: async () => project, create: async ({ data }) => ({ ...create("clientProject", data), createdAt: new Date("2026-08-01T00:00:00Z") }), update: async ({ data }) => { writes.push({ model: "clientProject", data: json(data) }); Object.assign(project, data); return project; } },
+    clientProject: { findUnique: async () => project, findFirst: async () => project, create: async ({ data }) => ({ ...create("clientProject", data), createdAt: new Date("2026-08-01T00:00:00Z") }), update: async ({ where, data }) => { writes.push({ model: "clientProject", where: json(where), data: json(data) }); Object.assign(project, data); return project; } },
     partnerProject: {
       findFirst: async () => null,
       create: async ({ data }) => { const row = create("partnerProject", data); assignments.push(row); return row; },
@@ -125,7 +129,7 @@ for (const projectStatus of ["PLANNING", "IN_PROGRESS", "REVIEW", "ON_HOLD", "CO
     store.assignments.push(historical);
     store.project.partnerAssignments = [{ id: historical.id, partnerId: historical.partnerId }];
     const route = load("src/app/api/admin/partners/route.ts", store.deps);
-    const response = await route.PATCH(request({ ...legacyBody, entity: "project_update", id: "project-1", projectStatus, partnerIds: projectStatus === "CANCELLED" ? ["partner-1"] : ["partner-1", "partner-2"] }));
+    const response = await route.PATCH(request({ ...legacyBody, entity: "project_update", id: "project-1", expectedUpdatedAt:store.project.updatedAt.toISOString(), projectStatus, partnerIds: projectStatus === "CANCELLED" ? ["partner-1"] : ["partner-1", "partner-2"] }));
     const archiveOrUnchanged = ["PLANNING", "ON_HOLD", "CANCELLED"].includes(projectStatus);
     assert.equal(response.status, archiveOrUnchanged ? 200 : 409);
     assert.equal(historical.paymentStatus, "PAID");
@@ -169,14 +173,47 @@ for (const [routePath, method, statusField] of [
     const route = load(routePath, store.deps);
     const context = { params: Promise.resolve({ clientId: "client-1" }) };
     for (const change of [{currency:"EUR"},{financialPlan:"999"},{stages:"Changed"},{[statusField]:"COMPLETED"},{[statusField]:"CANCELLED"},{progress:100}]) {
-      const body = { action: "project", entity: "project_update", id: "project-1", projectId: "project-1", title: "TEST", ...change };
+      const body = { action: "project", entity: "project_update", id: "project-1", projectId: "project-1", expectedUpdatedAt:store.project.updatedAt.toISOString(), title: "TEST", ...change };
       assert.equal((await route[method](request(body), context)).status, 409);
     }
     assert.equal(store.writes.length, 0);
-    const safe = { action: "project", entity: "project_update", id: "project-1", projectId: "project-1", title: "Metadata edit", currency:"USD", financialPlan:"100\n200", stages:"A\nB", progress:0, [statusField]:"PLANNING" };
+    const safe = { action: "project", entity: "project_update", id: "project-1", projectId: "project-1", expectedUpdatedAt:store.project.updatedAt.toISOString(), title: "Metadata edit", currency:"USD", financialPlan:"100\n200", stages:"A\nB", progress:0, [statusField]:"PLANNING" };
     assert.equal((await route[method](request(safe), context)).status, 200);
     assert.equal(store.project.title, "Metadata edit");
     for (const key of ["currency","financialPlan","stages","progress","status"]) assert.equal(store.writes.find((row)=>row.model==="clientProject").data[key], undefined);
+  });
+}
+
+for (const [routePath, body] of [
+  ["src/app/api/admin/partners/route.ts", {entity:"project_update",id:"project-1"}],
+  ["src/app/api/admin/clients/[clientId]/route.ts", {action:"project",projectId:"project-1"}],
+]) {
+  test(`${routePath} requires the exact draft revision, does not overwrite terms during a selective notes save`, async () => {
+    const store=legacyStore();
+    store.project.agreementDetails="Current accepted agreement";
+    const route=load(routePath,store.deps);
+    const context={params:Promise.resolve({clientId:"client-1"})};
+    const expectedUpdatedAt=store.project.updatedAt.toISOString();
+    const patch=values=>route.PATCH(request({...body,...values}),context);
+    assert.equal((await patch({notes:"No version"})).status,400);
+    assert.equal((await patch({notes:"Invalid version",expectedUpdatedAt:"yesterday"})).status,400);
+    const revised=await patch({expectedUpdatedAt,agreementDetails:"New agreement"});
+    assert.equal(revised.status,200);
+    const newer=store.project.updatedAt.toISOString();
+    assert.notEqual(newer,expectedUpdatedAt);
+    const countBefore=store.writes.length;
+    const stale=await patch({expectedUpdatedAt,agreementDetails:"Current accepted agreement",title:"Original title",notes:"A draft"});
+    assert.equal(stale.status,409);
+    assert.equal((await stale.json()).error,"EDIT_CONFLICT");
+    assert.equal(store.writes.length,countBefore);
+    assert.equal(store.project.agreementDetails,"New agreement");
+    assert.equal((await patch({expectedUpdatedAt:newer,notes:"A draft after fresh review"})).status,200);
+    assert.equal(store.project.title,"Existing");
+    assert.equal(store.project.agreementDetails,"New agreement");
+    assert.equal(store.project.notes,"A draft after fresh review");
+    const update=store.writes.filter(write=>write.model==="clientProject").at(-1);
+    assert.equal(update.where.updatedAt,newer);
+    assert.deepEqual(Object.keys(update.data).sort(),["notes","updatedAt"]);
   });
 }
 
@@ -197,7 +234,7 @@ test("client-only detail responses redact cross-module financial, file, and mess
       agreementDetails:"agreement", financialPlan:"999", stages:"stage", notes:"internal", links:["https://example.invalid"], files:[{id:"file"}],
       submissions:[{id:"submission"}], invoices:[{id:"invoice",amount:100,status:"DUE",refunds:[]}] }],
   };
-  const db={$queryRaw:async()=>[],user:{findFirst:async()=>({id:"client-1"}),findUnique:async()=>client},invoiceSequence:{findUnique:async()=>({lastNumber:1})}};
+  const db={$queryRaw:async()=>[],user:{findFirst:async()=>client,findUnique:async()=>client},invoiceSequence:{findUnique:async()=>({lastNumber:1})}};
   for (const owner of [false,true]) {
     const deps=dependencies(db,[],{userId:"admin",isOwner:owner,permissions:["clients"]});
     const route=load("src/app/api/admin/clients/[clientId]/route.ts",deps);
@@ -231,9 +268,12 @@ test("legacy project writes reject cross-origin before any data access", async (
 
 for (const owner of [{ partnerId: "partner-1", source: "MANUAL" }, { partnerId: null, source: "PARTNER" }]) {
   test(`partner referral PAID is rejected using persisted ownership ${JSON.stringify(owner)}`, async () => {
-    const db = { partnerReferral: { findUnique: async () => ({ id: "ref-1", ...owner }), update: fail } };
+    const updatedAt = new Date("2026-12-25T00:00:00.000Z");
+    const referral = { id: "ref-1", updatedAt, ...owner, status: "INTERESTED", adminDecision: "ACCEPTED", adminNotes: null,
+      commissionStatus: "DUE", commissionType: "FIXED", commissionAmount: new Prisma.Decimal(50), commissionRate: null, commissionBaseAmount: null, commissionCurrency: "USD" };
+    const db = { $transaction: async callback => callback(db), partnerReferral: { findUnique: async () => referral, update: fail } };
     const route = load("src/app/api/admin/referrals/route.ts", dependencies(db));
-    const response = await route.PATCH(request({ id: "ref-1", status: "INTERESTED", adminDecision: "ACCEPTED", commissionStatus: "PAID", partnerId: null, source: "AMBASSADOR" }));
+    const response = await route.PATCH(request({ id: "ref-1", expectedUpdatedAt: updatedAt.toISOString(), status: "INTERESTED", adminDecision: "ACCEPTED", commissionStatus: "PAID", partnerId: null, source: "AMBASSADOR" }));
     assert.equal(response.status, 409);
     assert.equal((await response.json()).code, "LEGACY_PARTNER_PAYMENT_DISABLED");
   });
@@ -241,10 +281,11 @@ for (const owner of [{ partnerId: "partner-1", source: "MANUAL" }, { partnerId: 
 
 test("partner referral can still become DUE without claiming payment", async () => {
   let saved;
-  const referral = { id: "ref-1", partnerId: "partner-1", source: "PARTNER", convertedClientId: null, commissionStatus: "VERIFYING", clientProject: { id: "project-1", currency: "USD", invoices: [{ amount: new Prisma.Decimal(500), type: "STANDARD", refunds: [] }] } };
+  const updatedAt = new Date("2026-12-25T00:00:00.000Z");
+  const referral = { id: "ref-1", updatedAt, status: "NEW", adminDecision: null, adminNotes: null, commissionType: null, commissionAmount: null, commissionRate: null, commissionBaseAmount: null, commissionCurrency: "USD", partnerId: "partner-1", source: "PARTNER", convertedClientId: null, commissionStatus: "VERIFYING", clientProject: { id: "project-1", currency: "USD", invoices: [{ amount: new Prisma.Decimal(500), type: "STANDARD", refunds: [] }] } };
   const db = { $queryRaw: async()=>[], invoiceRefund:{count:async()=>0}, $transaction:async callback=>callback(db), partnerReferral: { findUnique: async () => referral, update: async ({ data }) => { saved = data; return { ...referral, ...data }; } } };
   const route = load("src/app/api/admin/referrals/route.ts", dependencies(db));
-  const response = await route.PATCH(request({ id: "ref-1", status: "INTERESTED", adminDecision: "ACCEPTED", commissionStatus: "DUE", commissionType: "FIXED", commissionAmount: "50" }));
+  const response = await route.PATCH(request({ id: "ref-1", expectedUpdatedAt:updatedAt.toISOString(), status: "INTERESTED", adminDecision: "ACCEPTED", commissionStatus: "DUE", commissionType: "FIXED", commissionAmount: "50" }));
   assert.equal(response.status, 200);
   assert.equal(saved.commissionStatus, "DUE");
 });
@@ -473,7 +514,7 @@ test("new modern assignment uses schema defaults and no client payment fields", 
 test("admin project listing still serializes legacy partner financial records", async () => {
   const partner = { id: "partner-1", user: { name: "Partner", email: "local@example.test" } };
   const assignment = { ...stageFixture({ paymentStatus: "PENDING" }), partner };
-  const project = { id: "project-1", title: "Local", status: "PLANNING", currency: "USD", progress: 0, partnerAssignments: [assignment], client: { id: "client-1", name: "Client", email: "client@example.test" } };
+  const project = { id: "project-1", title: "Local", status: "PLANNING", currency: "USD", progress: 0, projectStages: [{ amount: 200, paymentStatus: "PAID", partnerAssignments:[{partner}] }, { amount: 300, paymentStatus: "PENDING", partnerAssignments:[{partner}] }], partnerAssignments: [assignment], client: { id: "client-1", name: "Client", email: "client@example.test" } };
   const db = { partner: { findMany: async () => [partner] }, partnerReferral: { findMany: async () => [] }, user: { findMany: async () => [project.client] }, clientProject: { findMany: async () => [project] } };
   const route = load("src/app/api/admin/partners/route.ts", dependencies(db));
   const response = await route.GET(new NextRequest("http://localhost/api/admin/partners?scope=projects"));
@@ -481,6 +522,8 @@ test("admin project listing still serializes legacy partner financial records", 
   const payload = await response.json();
   assert.equal(payload.projects[0].partners[0].paymentStatus, "PENDING");
   assert.equal(payload.projects[0].partners[0].feeAmount, 100);
+  assert.deepEqual(payload.projects[0].stageFinancialSummary, {totalAmount:500, paidAmount:200});
+  assert.deepEqual(payload.projects[0].stagePartnerNames, ["Partner"]);
 });
 
 test("Rewards GET and reward derivation remain independent of partner payment state", async () => {

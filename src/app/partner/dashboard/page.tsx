@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchDashboardJson, fetchDashboardAuth } from "@/lib/dashboard-request";
+
 import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 
 import Link from "next/link";
@@ -168,13 +170,13 @@ export default function PartnerDashboardPage() {
     const endpoint = previewId
       ? `/api/partner/dashboard?adminPreview=${encodeURIComponent(previewId)}`
       : "/api/partner/dashboard";
-    fetch(endpoint, { cache: "no-store" })
+    fetchDashboardJson<DashboardData & { error?: string }>(endpoint)
       .then(async (response) => {
         if (response.status === 401) {
           router.replace("/partner/login");
           throw new Error("غير مصرح");
         }
-        const payload = await response.json();
+        const payload = response.payload;
         if (!response.ok) throw new Error(dashboardErrorMessage(payload.error, "تعذر تحميل البيانات"));
         setData(payload);
         setProgressDrafts(Object.fromEntries(payload.projects.map((project: PartnerProject) => [project.id, project.progress])));
@@ -262,7 +264,7 @@ export default function PartnerDashboardPage() {
     }
     setLoggingOut(true);
     try {
-      await fetch("/api/partner/logout", { method: "POST" });
+      await fetchDashboardAuth("/api/partner/logout", { method: "POST" });
     } finally {
       router.replace("/partner/login");
       router.refresh();

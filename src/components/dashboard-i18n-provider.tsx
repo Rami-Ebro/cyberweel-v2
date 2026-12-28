@@ -8,6 +8,7 @@ import { type DashboardLang, translateDashboardText } from "@/lib/dashboard-i18n
 import { readLocalStorage, writeLanguagePreference } from "@/lib/browser-storage";
 import { fieldValidationMessage } from "@/lib/form-validation-i18n";
 import { finishLegacyEnglishBootstrap } from "@/lib/legacy-language-bootstrap";
+import { DASHBOARD_TRANSLATION_SKIP, visitDashboardTranslationTree } from "@/lib/dashboard-translation-dom";
 
 type DashboardI18nContextValue = {
   lang: DashboardLang;
@@ -20,8 +21,8 @@ type DashboardI18nContextValue = {
 const DashboardI18nContext = createContext<DashboardI18nContextValue | null>(null);
 const STORAGE_KEY = "cyberweel-lang";
 const LANGUAGE_EVENT = "cyberweel:language-change";
-const translatedText = new WeakMap<Node, { original: string; applied: string }>();
-const translatedAttributes = new WeakMap<Element, Map<string, { original: string; applied: string }>>();
+const translatedText = new WeakMap<Node, { original: string; applied: string; lang: DashboardLang }>();
+const translatedAttributes = new WeakMap<Element, Map<string, { original: string; applied: string; lang: DashboardLang }>>();
 const attributes = ["placeholder", "aria-label", "title"];
 
 function isDashboardPath(pathname: string) {
@@ -33,48 +34,46 @@ function isDashboardPath(pathname: string) {
 
 function shouldSkip(node: Node) {
   const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement;
-  return Boolean(element?.closest("script, style, code, pre, [data-no-dashboard-translate]"));
+  return Boolean(element?.closest(DASHBOARD_TRANSLATION_SKIP));
 }
 
-function translateTextNode(node: Node, lang: DashboardLang) {
-  if (node.nodeType !== Node.TEXT_NODE || shouldSkip(node) || node.parentElement?.closest("textarea")) return;
+function translateTextNode(node: Node, lang: DashboardLang, scopeChecked = false) {
+  if (node.nodeType !== Node.TEXT_NODE || (!scopeChecked && (shouldSkip(node) || node.parentElement?.closest("textarea")))) return;
   const current = node.nodeValue || "";
   const previous = translatedText.get(node);
+  if (previous?.lang === lang && current === previous.applied) return;
   const original = !previous || current !== previous.applied ? current : previous.original;
   const desired = translateDashboardText(original, lang);
-  translatedText.set(node, { original, applied: desired });
+  if (desired !== original) translatedText.set(node, { original, applied: desired, lang });
+  else if (previous) translatedText.delete(node);
   if (current !== desired) node.nodeValue = desired;
 }
 
-function translateElement(element: Element, lang: DashboardLang) {
-  if (shouldSkip(element)) return;
-  const state = translatedAttributes.get(element) || new Map<string, { original: string; applied: string }>();
-  for (const attribute of attributes) {
+function translateElement(element: Element, lang: DashboardLang, scopeChecked = false, selected: Iterable<string> = attributes) {
+  if (!scopeChecked && shouldSkip(element)) return;
+  let state = translatedAttributes.get(element);
+  for (const attribute of selected) {
     const current = element.getAttribute(attribute);
     if (current === null) continue;
-    const previous = state.get(attribute);
+    const previous = state?.get(attribute);
+    if (previous?.lang === lang && current === previous.applied) continue;
     const original = !previous || current !== previous.applied ? current : previous.original;
     const desired = translateDashboardText(original, lang);
-    state.set(attribute, { original, applied: desired });
+    if (desired !== original) {
+      state ??= new Map();
+      state.set(attribute, { original, applied: desired, lang });
+    } else if (previous) state?.delete(attribute);
     if (current !== desired) element.setAttribute(attribute, desired);
   }
-  translatedAttributes.set(element, state);
+  if (state?.size) translatedAttributes.set(element, state);
+  else if (state) translatedAttributes.delete(element);
 }
 
 function translateTree(root: Node, lang: DashboardLang) {
-  if (root.nodeType === Node.TEXT_NODE) {
-    translateTextNode(root, lang);
-    return;
-  }
-  if (root.nodeType !== Node.ELEMENT_NODE) return;
-  translateElement(root as Element, lang);
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-  let current: Node | null = walker.nextNode();
-  while (current) {
-    if (current.nodeType === Node.TEXT_NODE) translateTextNode(current, lang);
-    else translateElement(current as Element, lang);
-    current = walker.nextNode();
-  }
+  visitDashboardTranslationTree(root,
+    (element) => translateElement(element, lang, true),
+    (node) => translateTextNode(node, lang, true),
+  );
 }
 
 export function useDashboardI18n() {
@@ -156,26 +155,69 @@ export function DashboardI18nProvider({ children, initialLang = "ar" }: { childr
     root.dir = dir;
     if (!active) {
       delete root.dataset.dashboardLang;
-      // Public pages release the migration guard when their own I18nProvider commits.
-      if (!["/", "/about", "/contact-us", "/how-we-help", "/legal", "/partner", "/share-challenge"].includes(pathname)) finishLegacyEnglishBootstrap(lang);
       return;
     }
-    if (pathname === "/admin/smart-links") document.title = lang === "en" ? "Smart Link Management · CyberWeel" : "إدارة الروابط الذكية · CyberWeel";
     translateTree(document.body, lang);
     // Reveal the English dashboard only after its own labels have been translated.
     root.dataset.dashboardLang = lang;
     finishLegacyEnglishBootstrap(lang);
 
     const observer = new MutationObserver((mutations) => {
+      const added = new Set<Node>();
+      const changedText = new Set<Node>();
+      const changedAttributes = new Map<Element, Set<string>>();
       for (const mutation of mutations) {
-        if (mutation.type === "characterData") translateTextNode(mutation.target, lang);
-        if (mutation.type === "attributes") translateElement(mutation.target as Element, lang);
-        mutation.addedNodes.forEach((node) => translateTree(node, lang));
+        if (mutation.type === "characterData") changedText.add(mutation.target);
+        if (mutation.type === "attributes" && mutation.attributeName) {
+          const target = mutation.target as Element;
+          if (mutation.attributeName === "data-no-dashboard-translate") {
+            // A reused/lazy panel can leave an opt-out subtree without
+            // changing its text. Its newly eligible labels still need a scan.
+            if (target.isConnected && !target.hasAttribute(mutation.attributeName)) added.add(target);
+          } else {
+            let selection = changedAttributes.get(target);
+            if (!selection) changedAttributes.set(target, selection = new Set());
+            selection.add(mutation.attributeName);
+          }
+        }
+        mutation.addedNodes.forEach((node) => { if (node.isConnected) added.add(node); });
       }
+      // MutationObserver already batches before paint. Share ancestry results
+      // within the batch instead of deferring visible English labels to RAF.
+      const covered = new WeakMap<Node, boolean>();
+      const coveredByAdded = (node: Node) => {
+        if (!added.size) return false;
+        const visited: Node[] = [];
+        let result = false;
+        for (let parent = node.parentNode; parent; parent = parent.parentNode) {
+          if (added.has(parent)) { result = true; break; }
+          const cached = covered.get(parent);
+          if (cached !== undefined) { result = cached; break; }
+          visited.push(parent);
+        }
+        for (const parent of visited) covered.set(parent, result);
+        return result;
+      };
+      for (const node of added) if (!coveredByAdded(node)) translateTree(node, lang);
+      for (const node of changedText) if (node.isConnected && !added.has(node) && !coveredByAdded(node)) translateTextNode(node, lang);
+      for (const [element, selection] of changedAttributes) if (element.isConnected && !added.has(element) && !coveredByAdded(element)) translateElement(element, lang, false, selection);
+      // Our own text and attribute writes are already translated; do not reprocess them.
+      observer.takeRecords();
     });
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: attributes });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: [...attributes, "data-no-dashboard-translate"] });
     return () => observer.disconnect();
-  }, [active, dir, lang, pathname]);
+    // Keep one observer across dashboard-to-dashboard navigation. React node
+    // changes are handled in its pre-paint mutation batch, not a full body scan.
+  }, [active, dir, lang]);
+
+  useLayoutEffect(() => {
+    if (!active) {
+      // Public pages release the migration guard when their own I18nProvider commits.
+      if (!["/", "/about", "/contact-us", "/how-we-help", "/legal", "/partner", "/share-challenge"].includes(pathname)) finishLegacyEnglishBootstrap(lang);
+    } else if (pathname === "/admin/smart-links") {
+      document.title = lang === "en" ? "Smart Link Management · CyberWeel" : "إدارة الروابط الذكية · CyberWeel";
+    }
+  }, [active, lang, pathname]);
 
   // Native browser validation is localized by the current app language, even if
   // the browser's UI uses another locale. Preserve custom business validation.

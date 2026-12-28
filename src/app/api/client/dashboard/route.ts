@@ -1,4 +1,4 @@
-import { commercialAgreementState } from "@/lib/commercial-agreement";
+import { commercialAgreementStates } from "@/lib/commercial-agreement";
 import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { mapStageInvoices } from "@/lib/stage-invoice-link";
 import { db } from "@/lib/db";
@@ -73,7 +73,6 @@ export async function GET(request: NextRequest) {
             include: { files: { orderBy: { createdAt: "asc" } } },
           },
           invoices: { orderBy: { createdAt: "desc" }, include: { refunds: { where: { status: { in: ["APPROVED","EXECUTED"] } }, select: { id: true, amount: true, currency: true, status: true, executedAt: true, corrections: { where: {status:{in:["APPROVED","EXECUTED"]}}, select: {id:true,amount:true,currency:true,status:true,executedAt:true} } } } } },
-          messages: { orderBy: { createdAt: "desc" }, take: 10 },
           projectStages: { orderBy: [{ position: "asc" }, { createdAt: "asc" }, { id: "asc" }] },
         },
       },
@@ -84,12 +83,19 @@ export async function GET(request: NextRequest) {
 
   if (!client) return NextResponse.json({ error: "الحساب غير متاح" }, { status: 403 });
 
-  const agreementStates = new Map(await Promise.all(client.clientProjects.map(async p => [p.id, await commercialAgreementState(db,p.id)] as const)));
   const stageIds = client.clientProjects.flatMap((project) => project.projectStages.map((stage) => stage.id));
-  const executionProgress = await stageExecutionProgressByStageIds(stageIds);
+  const [agreementStates, executionProgress, unreadNotifications] = await Promise.all([
+    commercialAgreementStates(db, client.clientProjects.map(project => project.id)),
+    stageExecutionProgressByStageIds(stageIds),
+    db.clientNotification.count({ where: { clientId: client.id, readAt: null } }),
+  ]);
 
+  const invoicesByProject = new Map(client.clientProjects.map(project => [
+    project.id,
+    project.invoices.map(invoice => ({ ...invoice, amount: Number(invoice.amount), financial: invoiceFinancialPayload(invoice) })),
+  ] as const));
   const invoices = client.clientProjects.flatMap((project) =>
-    project.invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount), financial: invoiceFinancialPayload(invoice), projectTitle: project.title })),
+    (invoicesByProject.get(project.id) || []).map(invoice => ({ ...invoice, projectTitle: project.title })),
   );
   const files = client.clientProjects.flatMap((project) =>
     project.files.filter((file) => file.source !== "CLIENT").map((file) => ({
@@ -100,7 +106,6 @@ export async function GET(request: NextRequest) {
   );
   const unreadMessages = client.clientMessages.filter((message) => message.fromAdmin && !message.readAt).length;
   const notifications = client.clientNotifications;
-  const unreadNotifications = await db.clientNotification.count({ where: { clientId: client.id, readAt: null } });
   const submissions = client.clientProjects.flatMap((project) =>
     project.submissions.map((submission) => ({
       ...submission,
@@ -182,7 +187,7 @@ export async function GET(request: NextRequest) {
             url: file.storageProvider === "VERCEL_BLOB" ? `/api/client/files/${file.id}` : file.url,
           })),
         })),
-        invoices: project.invoices.map((invoice) => ({ ...invoice, amount: Number(invoice.amount), financial: invoiceFinancialPayload(invoice) })),
+        invoices: invoicesByProject.get(project.id) || [],
       };
     }),
     files,

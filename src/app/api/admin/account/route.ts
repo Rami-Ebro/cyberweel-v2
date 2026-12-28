@@ -1,6 +1,6 @@
 import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { MAX_ACCOUNT_PASSWORD_LENGTH, requireCurrentPasswordForSensitiveAccountChange } from "@/lib/account-security";
-import { currentAdminAccess } from "@/lib/admin-permissions";
+import { currentAdminAccess, currentAdminAccount } from "@/lib/admin-permissions";
 import { AdminUserProfileError, validatedAdminUserProfile } from "@/lib/admin-user-profile";
 import { db } from "@/lib/db";
 import { hashPassword, normalizeEmail, PARTNER_SESSION_COOKIE, partnerSessionCookieOptions, readPartnerSession } from "@/lib/partner-auth";
@@ -25,17 +25,17 @@ async function currentAdmin(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const [admin, access] = await Promise.all([currentAdmin(request), currentAdminAccess(request)]);
-  if (!admin || !access) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+  const admin = await currentAdminAccount(request);
+  if (!admin) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
   return NextResponse.json({
     admin: {
-      id: admin.id,
+      id: admin.userId,
       name: admin.name,
       email: admin.email,
       phone: admin.phone,
       createdAt: admin.createdAt,
-      isOwner: access.isOwner,
-      permissions: access.permissions,
+      isOwner: admin.isOwner,
+      permissions: admin.permissions,
     },
   });
 }

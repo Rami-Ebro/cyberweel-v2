@@ -1,5 +1,8 @@
 "use client";
 
+import { translateDashboardText } from "@/lib/dashboard-i18n";
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
@@ -41,7 +44,7 @@ function projectUpdateForm(form: HTMLFormElement) {
 
 function replaceLabelText(label: HTMLLabelElement, text: string) {
   const textNode = Array.from(label.childNodes).find((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
-  if (textNode) textNode.textContent = `\n      ${text}\n      `;
+  if (textNode && textNode.textContent?.trim() !== text && textNode.textContent?.trim() !== translateDashboardText(text, "en")) textNode.textContent = `\n      ${text}\n      `;
 }
 
 function enhanceCommonFields(form: HTMLFormElement) {
@@ -82,7 +85,8 @@ function enhanceClientForm(form: HTMLFormElement) {
     referralSelect.required = true;
     const emptyOption = Array.from(referralSelect.options).find((option) => !option.value);
     if (emptyOption) {
-      emptyOption.textContent = "اختر الإحالة أو حدّد أنه مشروع مستقل";
+      const prompt = "اختر الإحالة أو حدّد أنه مشروع مستقل";
+      if (emptyOption.textContent !== prompt && emptyOption.textContent !== translateDashboardText(prompt, "en")) emptyOption.textContent = prompt;
       emptyOption.disabled = true;
     }
     if (!Array.from(referralSelect.options).some((option) => option.value === "__NONE__")) {
@@ -205,8 +209,7 @@ export function ProjectCreationExperience() {
     const apply = () => projectCreationForms().forEach(enhanceForm);
     apply();
 
-    const observer = new MutationObserver(apply);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const observer = observeDashboardDom(apply, { childList: true, subtree: true });
 
     let lastProjectUpdateForm: HTMLFormElement | null = null;
 
@@ -264,6 +267,9 @@ export function ProjectCreationExperience() {
             let errorMessage = "تعذر حفظ المشروع. راجع الحقول المحددة ثم أعد المحاولة.";
             try {
               const data = await response.clone().json() as { error?: unknown };
+              // The revision-aware React editor owns conflict and revision feedback.
+              // Do not inject an untranslated machine code or a second stale alert.
+              if (data.error === "EDIT_CONFLICT" || data.error === "INVALID_REVISION") return response;
               if (typeof data.error === "string" && data.error.trim()) errorMessage = data.error.trim();
             } catch {
               // Keep the safe fallback message.

@@ -76,6 +76,52 @@ export async function readPartnerSession(token?: string | null): Promise<{ userI
   return { userId: session.userId };
 }
 
+/**
+ * Admin requests use one statement to validate and read the current account
+ * and its permissions. This is deliberately not a cross-request cache: every
+ * invocation rechecks the token, password binding, role, expiry and activation.
+ */
+export async function readAdminSession(token?: string | null) {
+  if (!isSessionToken(token)) return null;
+  const { db } = await import("@/lib/db");
+  const [session] = await db.$queryRaw<Array<{
+    userId: string;
+    passwordBinding: string;
+    expiresAt: Date;
+    passwordHash: string | null;
+    name: string | null;
+    email: string;
+    phone: string | null;
+    createdAt: Date;
+    profileOwner: boolean | null;
+    profilePermissions: string[] | null;
+  }>>`
+    SELECT s."userId", s."passwordBinding", s."expiresAt",
+           u."passwordHash", u."name", u."email", u."phone", u."createdAt",
+           a."isOwner" AS "profileOwner", a."permissions" AS "profilePermissions"
+    FROM "AuthSession" s
+    JOIN "User" u ON u."id" = s."userId"
+    LEFT JOIN "AdminProfile" a ON a."userId" = u."id"
+    WHERE s."tokenHash" = ${fingerprint(token)}
+      AND u."role" = 'ADMIN' AND u."isActive" = true
+      AND (a."id" IS NULL OR a."isActive" = true)
+  `;
+  if (!session || session.expiresAt <= new Date()) return null;
+  const actual = Buffer.from(session.passwordBinding);
+  const expected = Buffer.from(passwordBinding(session.passwordHash));
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+  // The credential material never leaves this helper.
+  return {
+    userId: session.userId,
+    name: session.name,
+    email: session.email,
+    phone: session.phone,
+    createdAt: session.createdAt,
+    isOwner: session.profileOwner === true,
+    permissions: session.profilePermissions ?? [],
+  };
+}
+
 export async function revokePartnerSession(token?: string | null): Promise<void> {
   if (!isSessionToken(token)) return;
   const { db } = await import("@/lib/db");

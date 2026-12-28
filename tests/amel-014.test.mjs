@@ -80,8 +80,9 @@ test("translation no longer controls project card identification and confirmatio
  const layout=read("src/app/admin/partners/layout.tsx");
  const view=read("src/app/admin/partners/page.tsx");
  assert.match(view,/data-project-card-id=\{project.id\}/);
- assert.match(layout,/candidate.dataset.projectCardId === project.id/);
- assert.match(layout,/\[data-project-edit\]/);
+ assert.match(view,/<ProjectExecutionPlan onOpen=.*? prepare=\{loadDetails\} projectId=\{project.id\}/);
+ assert.match(view,/<StagePartnerAssignmentManager onOpen=.*? projectId=\{project.id\}/);
+ assert.doesNotMatch(layout,/MutationObserver|fetch\(/);
  assert.doesNotMatch(layout,/textContent\?\.includes\("تعديل المشروع هنا"\)/);
  assert.match(read("src/lib/dashboard-confirmation.ts"),/window.confirm\(translateDashboardText\(message, lang\)\)/);
 });

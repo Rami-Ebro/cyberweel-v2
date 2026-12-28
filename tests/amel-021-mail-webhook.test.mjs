@@ -47,10 +47,10 @@ test("signed route records known provider evidence and public request atomically
  db.$transaction=async cb=>cb(db);
  const src=readFileSync(new URL("../src/app/api/webhooks/resend/route.ts",import.meta.url),"utf8");
  const code=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- const module={exports:{}};
+ const loadedModule={exports:{}};
  const mocks={"next/server":{NextRequest,NextResponse},"@/lib/db":{db},"@/lib/resend-webhook":verifier};
- new Function("require","module","exports","process",code)(name=>{assert.ok(mocks[name]);return mocks[name];},module,module.exports,{env:{RESEND_WEBHOOK_SECRET:secret}});
- const route=module.exports;
+ new Function("require","module","exports","process",code)(name=>{assert.ok(mocks[name]);return mocks[name];},loadedModule,loadedModule.exports,{env:{RESEND_WEBHOOK_SECRET:secret}});
+ const route=loadedModule.exports;
  const body=encode(), headers=sign(body);
  const call=(payload,signature)=>route.POST(new NextRequest("http://localhost/api/webhooks/resend",{method:"POST",body:payload,headers:signature}));
  assert.equal((await call(body,new Headers())).status,403);assert.equal(writes,0);

@@ -5,7 +5,7 @@ import {
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
+import { PARTNER_SESSION_COOKIE, readAdminSession, readPartnerSession } from "@/lib/partner-auth";
 import { ADMIN_PERMISSIONS } from "@/lib/admin-permissions";
 
 export const ADMIN_SESSION_COOKIE = "cw_admin_session";
@@ -43,36 +43,24 @@ export async function hasAdminSession(): Promise<boolean> {
 }
 
 export type AdminShellAccess = {
+  name: string | null;
   isOwner: boolean;
   permissions: string[];
 };
 
 export async function getAdminShellAccess(): Promise<AdminShellAccess | null> {
   const cookieStore = await cookies();
-
-  const unifiedSession = await readPartnerSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
-  if (!unifiedSession) return null;
-
-  const user = await db.user.findUnique({
-    where: { id: unifiedSession.userId },
-    select: {
-      role: true,
-      isActive: true,
-      adminProfile: {
-        select: { isOwner: true, isActive: true, permissions: true },
-      },
-    },
-  });
-
-  if (!user || user.role !== "ADMIN" || !user.isActive) return null;
-  if (user.adminProfile?.isActive === false) return null;
-  if (!user.adminProfile) return { isOwner: false, permissions: [] };
+  // The same freshly validated joined session used by the protected APIs;
+  // its result excludes credential material and includes current role/permissions.
+  const session = await readAdminSession(cookieStore.get(PARTNER_SESSION_COOKIE)?.value);
+  if (!session) return null;
 
   return {
-    isOwner: user.adminProfile.isOwner,
-    permissions: user.adminProfile.isOwner
+    name: session.name,
+    isOwner: session.isOwner,
+    permissions: session.isOwner
       ? [...ADMIN_PERMISSIONS]
-      : user.adminProfile.permissions.filter((permission) =>
+      : session.permissions.filter((permission) =>
           ADMIN_PERMISSIONS.includes(permission as (typeof ADMIN_PERMISSIONS)[number]),
         ),
   };

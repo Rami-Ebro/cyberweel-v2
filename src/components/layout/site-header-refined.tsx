@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchDashboardAuth } from "@/lib/dashboard-request";
+
 import { useEffect, useState, type MouseEvent } from "react";
 import { ChevronDown, LayoutDashboard, LogIn, LogOut, Menu, MessageCircle, Settings } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
@@ -82,7 +84,7 @@ export function SiteHeaderRefined({ mobileAssistantHostRef }: { mobileAssistantH
   const accountInitial = account?.name.trim().charAt(0).toUpperCase() || "C";
 
   async function logout() {
-    await fetch("/api/partner/logout", { method: "POST" });
+    await fetchDashboardAuth("/api/partner/logout", { method: "POST" });
     setAccount(null);
     setAccountOpen(false);
     setMobileOpen(false);

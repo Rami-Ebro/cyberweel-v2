@@ -1,5 +1,7 @@
 "use client";
 
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { FileUp } from "lucide-react";
@@ -31,8 +33,7 @@ export function PartnerProjectDeliveryLauncher() {
     };
 
     sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const observer = observeDashboardDom(sync, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   }, []);
 

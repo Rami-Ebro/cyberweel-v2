@@ -13,6 +13,7 @@ import { BarChart3, Bell, BriefcaseBusiness, ChevronDown, Eye, EyeOff, FileText,
 import { Logo } from "@/components/brand/logo";
 import { DateText } from "@/components/ui/date-text";
 import { DateInput } from "@/components/ui/date-input";
+import { parseProjectRevision, projectEditFields, projectEditChanges, rebaseProjectDraft, projectEditFieldLabels, type ProjectEditFields, type ProjectEditSnapshot } from "@/lib/project-edit-revision";
 import { dashboardErrorMessage, dashboardLabel } from "@/lib/dashboard-labels";
 
 type Section = "overview" | "projects" | "files" | "invoices" | "messages" | "account";
@@ -25,6 +26,8 @@ type Project = {
   submissions: Submission[];
   invoices: Array<{ id: string; number: string; type: "STANDARD" | "RETURN"; amount: number; currency: string; status: string; dueAt: string | null; paidAt: string | null; createdAt: string }>;
 };
+type LegacyMetadataSave = { expectedUpdatedAt: string; changes: Record<string, unknown> };
+type LegacyMetadataResult = { ok: boolean; conflict?: boolean; project?: ProjectEditSnapshot };
 type Submission = { id: string; projectId: string; note: string | null; links: string[]; status: string; createdAt: string; files: Project["files"] };
 type Message = { id: string; subject: string | null; body: string; fromAdmin: boolean; createdAt: string; projectId: string | null };
 type Notification = { id: string; title: string; body: string | null; section: string; readAt: string | null; createdAt: string };
@@ -126,19 +129,20 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
     }
   }
 
-  async function saveProject(event: FormEvent<HTMLFormElement>, method: "POST" | "PATCH") {
+  async function saveProject(event: FormEvent<HTMLFormElement>, method: "POST" | "PATCH", metadata?: LegacyMetadataSave): Promise<LegacyMetadataResult> {
     event.preventDefault();
     const formElement = event.currentTarget;
     const formData = new FormData(formElement);
     const attachments = formData.getAll("attachments").filter((item): item is File => item instanceof File && item.size > 0);
     const oversized = attachments.find((file) => file.size > 25 * 1024 * 1024);
-    if (oversized) return setNotice(`الملف ${oversized.name} أكبر من 25 ميغابايت`);
-
-    const values: Record<string, unknown> = Object.fromEntries(
-      [...formData.entries()].filter(([key]) => key !== "attachments" && key !== "links"),
-    );
-    values.links = formData.getAll("links").map(String).filter(Boolean);
-    if (method === "PATCH") for (const key of ["currency", "financialPlan", "stages", "status", "progress"]) delete values[key];
+    if (oversized) { setNotice(`الملف ${oversized.name} أكبر من 25 ميغابايت`); return { ok:false }; }
+    if (method === "PATCH" && (!metadata || !parseProjectRevision(metadata.expectedUpdatedAt))) {
+      setNotice(lang==="ar"?"يلزم تحميل نسخة المشروع الحالية قبل التعديل.":"Load the current project version before editing.");
+      return { ok:false };
+    }
+    const values: Record<string, unknown> = method === "PATCH" && metadata
+      ? { action:"project", projectId:formData.get("projectId"), expectedUpdatedAt:metadata.expectedUpdatedAt, ...metadata.changes }
+      : { ...Object.fromEntries([...formData.entries()].filter(([key]) => key !== "attachments" && key !== "links")), links:formData.getAll("links").map(String).filter(Boolean) };
 
     setSaving(true);
     setNotice("");
@@ -149,7 +153,8 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
         body: JSON.stringify(values),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) return setNotice(dashboardErrorMessage(data?.error, "تعذر حفظ المشروع"));
+      if (response.status === 409 && data?.error === "EDIT_CONFLICT") return { ok:false, conflict:true };
+      if (!response.ok) { setNotice(dashboardErrorMessage(data?.error, "تعذر حفظ المشروع")); return { ok:false }; }
 
       const projectId = data?.project?.id;
       if (attachments.length && projectId) {
@@ -192,7 +197,8 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
         } catch (error) {
           console.error("[project-attachments] Upload failed", error);
           await load(false);
-          return setNotice(`تم حفظ المشروع، لكن ${dashboardErrorMessage(error instanceof Error ? error.message : null, "تعذر رفع بعض المرفقات. تحقق من إعداد خدمة رفع الملفات ثم أعد المحاولة.")}`);
+          setNotice(`تم حفظ المشروع، لكن ${dashboardErrorMessage(error instanceof Error ? error.message : null, "تعذر رفع بعض المرفقات. تحقق من إعداد خدمة رفع الملفات ثم أعد المحاولة.")}`);
+          return { ok:true, project:data.project };
         }
       }
 
@@ -205,6 +211,10 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
       const success = method === "POST" ? "تم حفظ المشروع وإشعار العميل" : "تم تحديث المشروع وإشعار العميل";
       setNotice(success);
       onPreview(success);
+      return { ok:true, project:data.project };
+    } catch {
+      setNotice(lang==="ar"?"تعذر حفظ المشروع. أعد المحاولة.":"Unable to save the project. Retry.");
+      return { ok:false };
     } finally {
       setSaving(false);
     }
@@ -444,27 +454,7 @@ export function AdminClientEditor({ initialSection = "overview", onPreview }: { 
                     <span className="rounded-full bg-[#F7F3EB] px-3 py-1 text-sm font-bold text-[#9A7D43]">{project.progress}%</span>
                   </div>
                 </summary>
-                <form onSubmit={(event) => void saveProject(event, "PATCH")} className="grid gap-4 border-t border-[#D8D2C4] p-6">
-                  <input type="hidden" name="action" value="project" />
-                  <input type="hidden" name="projectId" value={project.id} />
-                  <ProjectCoreFields project={project} />
-                  <ProjectLinksFields initialLinks={project.links} />
-                  <ProjectAttachmentsInput
-                    key={project.files.filter((file) => file.source !== "CLIENT").map((file) => file.id).join(":")}
-                    files={project.files.filter((file) => file.source !== "CLIENT")}
-                  />
-                  <label className="grid gap-2 font-bold">
-                    ملاحظات داخلية اختيارية
-                    <textarea name="notes" defaultValue={project.notes || ""} placeholder="لا تظهر هذه الملاحظات للعميل" rows={3} className="field font-normal" />
-                  </label>
-                  <div className="grid gap-3 md:grid-cols-3">
-                    <label className="grid gap-2 font-bold">حالة المشروع<select name="status" defaultValue={project.status} disabled className="field font-normal">{projectStatuses.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-                    <label className="grid gap-2 font-bold">نسبة الإنجاز<input name="progress" type="number" min={0} max={100} defaultValue={project.progress} readOnly className="field font-normal" /></label>
-                    <ProjectDueDateInput value={project.dueAt} />
-                  </div>
-                  <p className="text-sm text-slate-500">تُدار الحالة ونسبة الإنجاز والمراحل والمبالغ من خطة التنفيذ. عملة المشروع مقفلة بعد الإنشاء.</p>
-                  <SaveButton saving={saving} label="حفظ بيانات المشروع" />
-                </form>
+                <LegacyProjectEdit project={project} lang={lang} saving={saving} save={(event,metadata)=>saveProject(event,"PATCH",metadata)} />
               </details>
             ))}
             {!projects.length && <ListEmpty empty text="لا توجد مشاريع بعد.">{null}</ListEmpty>}
@@ -604,19 +594,94 @@ function CreationPanel({ title, description, open, onToggle, children }: { title
   return <section className="rounded-2xl border border-[#D8D2C4] bg-white shadow-sm"><button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center justify-between gap-3 p-6 text-right"><div><h2 className="text-xl font-black">{title}</h2><p className="mt-1 text-sm text-slate-500">{description}</p></div><ChevronDown className={`h-5 w-5 shrink-0 transition ${open ? "rotate-180" : ""}`} /></button>{open && <div className="border-t border-[#D8D2C4] p-6">{children}</div>}</section>;
 }
 
-function ProjectCoreFields({ project }: { project?: Project }) {
+function LegacyProjectEdit({project,lang,saving,save}:{project:Project;lang:"ar"|"en";saving:boolean;save:(event:FormEvent<HTMLFormElement>,metadata:LegacyMetadataSave)=>Promise<LegacyMetadataResult>}) {
+  // Frozen initial revision and initial fields are captured together; updated
+  // parent props never silently attach a newer revision to an older draft.
+  const [base,setBase]=useState<ProjectEditSnapshot>(project);
+  const [draft,setDraft]=useState(()=>projectEditFields(project));
+  const [latest,setLatest]=useState<ProjectEditSnapshot|null>(null);
+  const [conflict,setConflict]=useState(false);
+  const [conflicts,setConflicts]=useState<Partial<ProjectEditFields>>({});
+  const [refreshError,setRefreshError]=useState(false);
+  const [refreshing,setRefreshing]=useState(false);
+  const running=useRef(false);
+  const stale=conflict || project.updatedAt!==base.updatedAt;
+  function change<K extends keyof ProjectEditFields>(key:K,value:ProjectEditFields[K]) {
+    setDraft(current=>({...current,[key]:value}));
+  }
+  async function fetchLatest() {
+    setRefreshing(true);setRefreshError(false);
+    try {
+      const response=await fetch(`/api/admin/partners?scope=projects&view=detail&projectId=${encodeURIComponent(project.id)}`,{cache:"no-store"});
+      const data=await response.json();
+      if(!response.ok || data.project?.id!==project.id || !parseProjectRevision(data.project.updatedAt)) throw new Error("detail");
+      setLatest(data.project);
+    } catch {setRefreshError(true);}
+    finally {setRefreshing(false);}
+  }
+  function reviewLatest() {
+    if(!latest || refreshing || refreshError || running.current || Date.parse(latest.updatedAt)<Date.parse(project.updatedAt)) return;
+    const {merged,conflicts:overlapping}=rebaseProjectDraft(projectEditFields(base),draft,projectEditFields(latest));
+    setConflicts(previous=>({...previous,...overlapping}));
+    setBase(latest);setDraft(merged);setConflict(false);
+  }
+  // The parent project may still carry its earlier list snapshot after a
+  // successful detail review. Only a newer list revision invalidates this base.
+  const newerList=Date.parse(project.updatedAt)>Date.parse(base.updatedAt);
+  async function submit(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if(conflict || newerList || running.current || !parseProjectRevision(base.updatedAt)) return;
+    running.current=true;
+    try {
+      const result=await save(event,{expectedUpdatedAt:base.updatedAt, changes:projectEditChanges(projectEditFields(base),draft)});
+      if(result.conflict){setConflict(true);await fetchLatest();}
+      if(result.ok && result.project){setBase(result.project);setDraft(projectEditFields(result.project));setConflict(false);}
+    } finally {running.current=false;}
+  }
+  return <form onSubmit={submit} inert={saving} aria-busy={saving} className="grid gap-4 border-t border-[#D8D2C4] p-6">
+    <input type="hidden" name="action" value="project" />
+    <input type="hidden" name="projectId" value={project.id} />
+    {(stale && (conflict || newerList)) && <div role="alert" data-project-edit-conflict data-no-dashboard-translate className="rounded-xl bg-amber-50 p-4 text-amber-900">
+      <p>{lang==="ar"?"عُدِّل المشروع من جهة أخرى. لم تُحفظ مسودتك. راجع أحدث البيانات قبل المتابعة.":"This project was changed elsewhere. Your draft was not saved. Review the latest data before continuing."}</p>
+      <button type="button" disabled={refreshing||saving} onClick={()=>void fetchLatest()} className="font-bold underline">{lang==="ar"?"جلب أحدث البيانات":"Fetch latest data"}</button>
+      {latest && !refreshError && Date.parse(latest.updatedAt)>=Date.parse(project.updatedAt) && <button type="button" data-project-rebase onClick={reviewLatest} disabled={refreshing||saving} className="ms-4 font-bold underline">{lang==="ar"?"مراجعة النسخة الجديدة والإبقاء على التغييرات غير المتعارضة":"Review latest version and keep non-conflicting edits"}</button>}
+      {latest && <details className="mt-2"><summary>{lang==="ar"?"التغييرات الحالية على الخادم":"Current changes on the server"}</summary>
+        <dl>{Object.entries(projectEditChanges(projectEditFields(base),projectEditFields(latest))).map(([key,value])=><div key={key}><dt className="font-bold">{projectEditFieldLabels[key as keyof ProjectEditFields][lang]}</dt><dd className="whitespace-pre-wrap">{Array.isArray(value)?value.join("\n"):value??"—"}</dd></div>)}</dl>
+      </details>}
+      {refreshError && <p>{lang==="ar"?"تعذر جلب البيانات الحالية. أعد المحاولة.":"Unable to fetch current data. Retry."}</p>}
+    </div>}
+    {!!Object.keys(conflicts).length && <details open data-project-conflict-copy data-no-dashboard-translate className="rounded-xl bg-amber-50 p-4">
+      <summary>{lang==="ar"?"نسخة من تعديلاتك المتعارضة (لم تُطبّق)":"Your conflicting edits (not applied)"}</summary>
+      <p>{lang==="ar"?"الحقول تعرض القيم الحالية؛ راجع مسودتك قبل كتابة تعديل جديد.":"The form shows current values; review your draft before making a new edit."}</p>
+      <dl>{Object.entries(conflicts).map(([key,value])=><div key={key}><dt className="font-bold">{projectEditFieldLabels[key as keyof ProjectEditFields][lang]}</dt><dd className="whitespace-pre-wrap break-words">{Array.isArray(value)?value.join("\n"):value}</dd></div>)}</dl>
+    </details>}
+      <ProjectCoreFields project={project} draft={draft} change={change} />
+      <ProjectLinksFields value={draft.links.length?draft.links:[""]} onChange={value=>change("links",value)} />
+      <ProjectAttachmentsInput files={project.files.filter(file=>file.source!=="CLIENT")} />
+      <label className="grid gap-2 font-bold">ملاحظات داخلية اختيارية<textarea name="notes" value={draft.notes} onChange={event=>change("notes",event.target.value)} placeholder="لا تظهر هذه الملاحظات للعميل" rows={3} className="field font-normal" /></label>
+      <div className="grid gap-3 md:grid-cols-3">
+        <label className="grid gap-2 font-bold">حالة المشروع<select name="status" value={project.status} disabled className="field font-normal">{projectStatuses.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+        <label className="grid gap-2 font-bold">نسبة الإنجاز<input name="progress" type="number" min={0} max={100} value={project.progress} readOnly className="field font-normal" /></label>
+        <label className="grid gap-2 font-bold">موعد التسليم<DateInput name="dueAt" value={draft.dueAt} onChange={event=>change("dueAt",event.target.value)} className="field font-normal" /></label>
+      </div>
+      <p className="text-sm text-slate-500">تُدار الحالة ونسبة الإنجاز والمراحل والمبالغ من خطة التنفيذ. عملة المشروع مقفلة بعد الإنشاء.</p>
+      <SaveButton saving={saving||conflict||newerList} label="حفظ بيانات المشروع" />
+  </form>;
+}
+
+function ProjectCoreFields({ project, draft, change }: { project?: Project; draft?: ProjectEditFields; change?: <K extends keyof ProjectEditFields>(key: K, value: ProjectEditFields[K])=>void }) {
   return <>
     <label className="grid gap-2 font-bold">
       اسم المشروع
-      <input name="title" defaultValue={project?.title || ""} required minLength={2} placeholder="اسم المشروع" className="field font-normal" />
+      <input name="title" defaultValue={draft ? undefined : project?.title || ""} value={draft?.title} onChange={event=>change?.("title",event.target.value)} required minLength={2} placeholder="اسم المشروع" className="field font-normal" />
     </label>
     <label className="grid gap-2 font-bold">
       الوصف المختصر
-      <textarea name="description" defaultValue={project?.description || ""} placeholder="ملخص سريع يوضح فكرة المشروع" rows={3} className="field font-normal" />
+      <textarea name="description" defaultValue={draft ? undefined : project?.description || ""} value={draft?.description} onChange={event=>change?.("description",event.target.value)} placeholder="ملخص سريع يوضح فكرة المشروع" rows={3} className="field font-normal" />
     </label>
     <label className="grid gap-2 font-bold">
       تفاصيل الاتفاق ونطاق العمل
-      <textarea name="agreementDetails" defaultValue={project?.agreementDetails || ""} placeholder="ما الذي يشمله المشروع وما الذي سيتم تنفيذه؟" rows={5} className="field font-normal" />
+      <textarea name="agreementDetails" defaultValue={draft ? undefined : project?.agreementDetails || ""} value={draft?.agreementDetails} onChange={event=>change?.("agreementDetails",event.target.value)} placeholder="ما الذي يشمله المشروع وما الذي سيتم تنفيذه؟" rows={5} className="field font-normal" />
     </label>
     <label className="grid gap-2 font-bold">
       الخطة المالية
@@ -638,8 +703,8 @@ function ProjectCoreFields({ project }: { project?: Project }) {
   </>;
 }
 
-function ProjectDueDateInput({ value }: { value: string | null }) {
-  return <NativeDateInput label="موعد التسليم" ariaLabel="موعد التسليم: يوم ثم شهر ثم سنة" value={value?.slice(0, 10) || ""} />;
+function ProjectDueDateInput({value}:{value:string|null}) {
+  return <NativeDateInput label="موعد التسليم" ariaLabel="موعد التسليم: يوم ثم شهر ثم سنة" value={value?.slice(0,10)||""} />;
 }
 
 function NativeDateInput({ label, ariaLabel, value = "" }: { label: string; ariaLabel: string; value?: string }) {
@@ -649,8 +714,10 @@ function NativeDateInput({ label, ariaLabel, value = "" }: { label: string; aria
   </label>;
 }
 
-function ProjectLinksFields({ initialLinks = [] }: { initialLinks?: string[] }) {
-  const [links, setLinks] = useState(initialLinks.length ? initialLinks : [""]);
+function ProjectLinksFields({ initialLinks = [], value, onChange }: { initialLinks?: string[]; value?: string[]; onChange?: (links: string[])=>void }) {
+  const [localLinks, setLocalLinks] = useState(initialLinks.length ? initialLinks : [""]);
+  const links = value ?? localLinks;
+  const setLinks = (next: (items:string[])=>string[]) => { if (value !== undefined && onChange) onChange(next(value)); else setLocalLinks(next); };
 
   return <fieldset className="grid gap-3 rounded-xl border border-[#D8D2C4] p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">

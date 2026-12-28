@@ -41,11 +41,11 @@ function harness({provider="reject", saveFails=false, updateFails=false}={}) {
     "next/server":{NextRequest,NextResponse},
   };
   const fetch=async()=>{assert.equal(events.at(-1),"committed");assert.ok(rows.has(key));events.push("mail");if(provider==="throws")throw Error("synthetic network failure");return new Response("",{status:provider==="accept"?200:502});};
-  const module={exports:{}};
-  new Function("require","module","exports","fetch","process",compiled)(id=>id in mocks?mocks[id]:require(id),module,module.exports,fetch,{env:{RESEND_API_KEY:"synthetic-not-a-key"}});
+  const loadedModule={exports:{}};
+  new Function("require","module","exports","fetch","process",compiled)(id=>id in mocks?mocks[id]:require(id),loadedModule,loadedModule.exports,fetch,{env:{RESEND_API_KEY:"synthetic-not-a-key"}});
   async function run(kind="contact", email="qa@example.invalid", id=key) {
     const form=new FormData();form.set("requestId",id);form.set("kind",kind);form.set("fields",JSON.stringify([{name:"name",label:"Name",value:"QA"},{name:"email",label:"Email",value:email},{name:"message",label:"Message",value:"Test"}]));
-    const r=await module.exports.POST(new NextRequest("http://localhost/api/contact",{method:"POST",body:form}));return {status:r.status, body:await r.json()};
+    const r=await loadedModule.exports.POST(new NextRequest("http://localhost/api/contact",{method:"POST",body:form}));return {status:r.status, body:await r.json()};
   }
   return {run,rows,events,referrals};
 }

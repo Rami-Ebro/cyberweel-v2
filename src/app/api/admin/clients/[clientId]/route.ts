@@ -1,5 +1,5 @@
 import { messageRequestId, writeClientMessage } from "@/lib/client-message-delivery";
-import { requireCommercialAgreement, commercialAgreementRequired, commercialAgreementState } from "@/lib/commercial-agreement";
+import { requireCommercialAgreement, commercialAgreementRequired, commercialAgreementStates } from "@/lib/commercial-agreement";
 import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { db } from "@/lib/db";
 import { lockProject } from "@/lib/stage-invoice-link";
@@ -9,6 +9,7 @@ import { writeAdminAudit } from "@/lib/admin-audit";
 import { NextRequest, NextResponse } from "next/server";
 import { POST as createCanonicalProject } from "@/app/api/admin/projects/route";
 import { projectMetadataPolicy } from "@/lib/project-metadata-policy";
+import { parseProjectRevision, nextProjectRevision } from "@/lib/project-edit-revision";
 
 type RouteContext = { params: Promise<{ clientId: string }> };
 
@@ -57,45 +58,44 @@ function parseCurrency(value: unknown) {
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const { clientId } = await context.params;
-  if (!(await allowedClient(request, clientId))) {
+  const access = await currentAdminAccess(request);
+  if (!access || !(access.isOwner || access.permissions.includes("clients"))) {
     return NextResponse.json({ error: "غير مصرح أو العميل غير موجود" }, { status: 403 });
   }
-
-  const access = await currentAdminAccess(request);
-  if (!access) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
   const has = (permission: string) => access.isOwner || access.permissions.includes(permission);
   const year = new Date().getUTCFullYear();
   const [client, invoiceSequence] = await Promise.all([
-    db.user.findUnique({
-      where: { id: clientId },
+    db.user.findFirst({
+      where: { id: clientId, OR: [{ role: "CLIENT" }, { clientEnabled: true }] },
       select: {
         id: true, name: true, email: true, phone: true, company: true, preferredLanguage: true, clientSource: true, internalNotes: true, isActive: true, createdAt: true,
-        convertedReferrals: {
+        convertedReferrals: has("referrals") || has("projects") ? {
           where: { clientProject: null },
           orderBy: { convertedAt: "desc" },
           select: { id: true, name: true, email: true, source: true, convertedAt: true },
-        },
+        } : false,
         clientProjects: {
           orderBy: { updatedAt: "desc" },
           include: {
-            files: { orderBy: { createdAt: "desc" } },
-            submissions: {
+            files: has("files") ? { orderBy: { createdAt: "desc" } } : false,
+            submissions: has("files") ? {
               where: { status: { not: "UPLOADING" } },
               orderBy: { createdAt: "desc" },
               include: { files: { orderBy: { createdAt: "asc" } } },
-            },
-            invoices: { orderBy: { createdAt: "desc" }, include: { refunds: { select: { id: true, amount: true, currency: true, status: true, executedAt: true, corrections: { select: {id:true,amount:true,currency:true,status:true,executedAt:true} } } } } },
+            } : false,
+            invoices: { where: has("invoices") ? undefined : { id: { in: [] } }, orderBy: { createdAt: "desc" }, include: { refunds: { select: { id: true, amount: true, currency: true, status: true, executedAt: true, corrections: { select: {id:true,amount:true,currency:true,status:true,executedAt:true} } } } } },
           },
         },
-        clientMessages: { orderBy: { createdAt: "desc" }, take: 100 },
+        clientMessages: has("messages") ? { orderBy: { createdAt: "desc" }, take: 100 } : false,
         clientNotifications: { orderBy: { createdAt: "desc" }, take: 100 },
       },
     }),
-    db.invoiceSequence.findUnique({ where: { year }, select: { lastNumber: true } }),
+    has("invoices") ? db.invoiceSequence.findUnique({ where: { year }, select: { lastNumber: true } }) : null,
   ]);
 
-  if (!client) return NextResponse.json({ error: "العميل غير موجود" }, { status: 404 });
-  const agreementStates = new Map(await Promise.all(client.clientProjects.map(async p => [p.id, has("projects") || has("invoices") ? await commercialAgreementState(db,p.id) : null] as const)));
+  if (!client) return NextResponse.json({ error: "غير مصرح أو العميل غير موجود" }, { status: 403 });
+  const agreementStates = await commercialAgreementStates(db,
+    has("projects") || has("invoices") ? client.clientProjects.map(p => p.id) : []);
   return NextResponse.json({
     client: {
       ...client,
@@ -239,6 +239,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     if (!admin || !(admin.isOwner || admin.permissions.includes("projects"))) return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
     const projectId = typeof body?.projectId === "string" ? body.projectId : "";
     if (!projectId) return NextResponse.json({ error: "المشروع مطلوب" }, { status: 400 });
+    const expectedUpdatedAt = parseProjectRevision(body.expectedUpdatedAt);
+    if (!expectedUpdatedAt) return NextResponse.json({ error: "INVALID_REVISION" }, { status: 400 });
+    if (body.title !== undefined && (typeof body.title !== "string" || !body.title.trim())) return NextResponse.json({ error: "اسم المشروع مطلوب" }, { status: 400 });
     const parsedLinks = body.links !== undefined ? parseLinks(body.links) : null;
     if (parsedLinks?.invalid.length) return NextResponse.json({ error: `الرابط غير صالح: ${parsedLinks.invalid[0]}` }, { status: 400 });
     const dueAt = body.dueAt === undefined ? undefined : body.dueAt ? new Date(body.dueAt) : null;
@@ -247,9 +250,10 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       await lockProject(tx, projectId);
       const project = await tx.clientProject.findFirst({ where: { id: projectId, clientId }, include: { _count: { select: { projectStages: true } } } });
       if (!project) return NextResponse.json({ error: "المشروع غير موجود" }, { status: 404 });
+      if (project.updatedAt.getTime() !== expectedUpdatedAt.getTime()) return NextResponse.json({ error: "EDIT_CONFLICT", currentUpdatedAt: project.updatedAt }, { status: 409 });
       const policy = projectMetadataPolicy(project, body, "status", project._count.projectStages > 0);
       if (policy.error) return NextResponse.json({ error: policy.error, code: "PROJECT_EXECUTION_LOCKED" }, { status: 409 });
-      const saved = await tx.clientProject.update({ where: { id: project.id }, data: {
+      const changes = {
         ...(typeof body.title === "string" && body.title.trim() ? { title: body.title.trim() } : {}),
         ...(typeof body.description === "string" ? { description: body.description.trim() || null } : {}),
         ...(typeof body.agreementDetails === "string" ? { agreementDetails: body.agreementDetails.trim() || null } : {}),
@@ -257,7 +261,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         ...(typeof body.notes === "string" ? { notes: body.notes.trim() || null } : {}),
         ...(dueAt !== undefined ? { dueAt } : {}),
         ...(policy.archivalStatus ? { status: policy.archivalStatus } : {}),
-      } });
+      };
+      if (!Object.keys(changes).length) return NextResponse.json({ project });
+      const saved = await tx.clientProject.update({ where: { id: project.id, updatedAt: expectedUpdatedAt }, data: { ...changes, updatedAt: nextProjectRevision(project.updatedAt) } });
       // Preserve any historical legacy assignment/payment records; only status is archived.
       if (policy.archivalStatus) await tx.partnerProject.updateMany({ where: { clientProjectId: project.id }, data: { status: policy.archivalStatus } });
       await tx.clientNotification.create({ data: { clientId, title: "تم تحديث المشروع", body: `${saved.title} — الإنجاز ${saved.progress}%`, section: "projects" } });
