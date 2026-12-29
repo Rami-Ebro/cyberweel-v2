@@ -1,3 +1,6 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
+import type { Prisma } from "@prisma/client";
+import { parseProjectPage, projectPageMetadata } from "@/lib/project-pagination";
 import { db } from "@/lib/db";
 import { canAdmin, currentAdminAccess } from "@/lib/admin-permissions";
 import { NextRequest, NextResponse } from "next/server";
@@ -13,8 +16,9 @@ import { writeAdminAudit } from "@/lib/admin-audit";
 import { legacyPartnerPaymentError } from "@/lib/legacy-partner-payment-policy";
 import { projectMetadataPolicy } from "@/lib/project-metadata-policy";
 import { lockProject } from "@/lib/stage-invoice-link";
+import { parseProjectRevision, nextProjectRevision } from "@/lib/project-edit-revision";
 import { POST as createCanonicalProject } from "@/app/api/admin/projects/route";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 
 function normalizeProjectLink(value: string) {
   const trimmed = value.trim();
@@ -63,16 +67,45 @@ function partnerIdsFromBody(body: unknown, legacyId = "") {
 export async function GET(request: NextRequest) {
   const scope = request.nextUrl.searchParams.get("scope");
   const partnerId = request.nextUrl.searchParams.get("partnerId")?.trim();
-  const canView = await Promise.all([
-    canAdmin(request, "overview"),
-    canAdmin(request, "partners"),
-    canAdmin(request, "referrals"),
-    canAdmin(request, "projects"),
-  ]);
-  if (!canView.some(Boolean)) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  const access = await currentAdminAccess(request);
+  const canView = ["overview", "partners", "referrals", "projects"].map(permission =>
+    Boolean(access && (access.isOwner || access.permissions.includes(permission))),
+  );
+  if (!canView.some(Boolean)) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
+
+  const view = request.nextUrl.searchParams.get("view");
+  const projectId = request.nextUrl.searchParams.get("projectId")?.trim();
+  const summary = scope === "projects" && view === "summary";
+  const paging = summary && (request.nextUrl.searchParams.has("page") || request.nextUrl.searchParams.has("search"));
+  const requestedPage = parseProjectPage(request.nextUrl.searchParams.get("page"));
+  const search = (request.nextUrl.searchParams.get("search") || "").trim();
+  if (paging && !canView[3]) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
+  if (paging && (requestedPage === null || search.length > 200 || partnerId)) return NextResponse.json({ error: "طلب غير صالح" }, { status: 400 });
+  const term = { contains: search, mode: "insensitive" as const };
+  const person = { OR: [{ name: term }, { email: term }] };
+  const projectWhere: Prisma.ClientProjectWhereInput = paging && search ? {
+    OR: [
+      { id: term }, { title: term }, { description: term }, { client: person },
+      { referral: { ambassador: { user: person } } },
+      { partnerAssignments: { some: { partner: { user: person } } } },
+      { projectStages: { some: { partnerAssignments: { some: { partner: { user: person } } } } } },
+    ],
+  } : {};
+
+  if (view === "detail") {
+    if (scope !== "projects" || !canView[3]) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
+    if (!projectId || partnerId) return NextResponse.json({ error: "المشروع مطلوب" }, { status: 400 });
+    const project = await db.clientProject.findUnique({
+      where: { id: projectId },
+      select: { id: true, title: true, description: true, dueAt: true, updatedAt: true, agreementDetails: true, financialPlan: true, stages: true, links: true, notes: true, partnerAssignments: { select: { partnerId: true } } },
+    });
+    if (!project) return NextResponse.json({ error: "المشروع غير موجود" }, { status: 404 });
+    const { partnerAssignments, ...detail } = project;
+    return NextResponse.json({ project: { ...detail, partnerIds: partnerAssignments.map(row => row.partnerId) } });
+  }
 
   if (partnerId) {
-    if (!canView[1]) return NextResponse.json({ error: "لا تملك صلاحية إدارة الشركاء" }, { status: 403 });
+    if (!canView[1]) return NextResponse.json(adminPermissionError(request, "partners", "FORBIDDEN"), { status: 403 });
 
     const [partner, projectOptions] = await Promise.all([
       db.partner.findUnique({
@@ -154,7 +187,73 @@ export async function GET(request: NextRequest) {
   const wantProjects = !scope || scope === "all" || scope === "projects";
   const wantReferrals = !scope || scope === "all" || scope === "overview";
 
-  const [partners, referrals, applications, overviewStats, clients, clientProjects] = await Promise.all([
+  async function loadProjectPage() {
+    const args = {
+          orderBy: summary ? [{ createdAt: "desc" }, { id: "desc" }] : { createdAt: "desc" },
+          select: {
+            id: true,
+            title: true,
+            description: true,
+            ...(!summary ? { agreementDetails: true, financialPlan: true, stages: true, links: true, notes: true } : {}),
+            status: true,
+            progress: true,
+            currency: true,
+            dueAt: true,
+            createdAt: true,
+            updatedAt: true,
+            client: { select: { id: true, name: true, email: true } },
+            referral: {
+              select: {
+                ambassador: {
+                  select: {
+                    id: true,
+                    user: { select: { name: true, email: true } },
+                  },
+                },
+              },
+            },
+            projectStages: {
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+              select: {
+                amount: true,
+                paymentStatus: true,
+                partnerAssignments: {
+                  orderBy: { createdAt: "asc" },
+                  select: { partner: { select: { user: { select: { name: true, email: true } } } } },
+                },
+              },
+            },
+            partnerAssignments: {
+              orderBy: { createdAt: "asc" },
+              select: {
+                id: true,
+                status: true,
+                progress: true,
+                ...(!summary ? { tasks: true, deliverables: true } : {}),
+                feeAmount: true,
+                feeCurrency: true,
+                paymentStatus: true,
+                dueAt: true,
+                partner: {
+                  select: {
+                    id: true,
+                    user: { select: { name: true, email: true } },
+                  },
+                },
+              },
+            },
+          },
+        } satisfies Prisma.ClientProjectFindManyArgs;
+    if (!paging || requestedPage === null) return { clientProjects: await db.clientProject.findMany(args), pagination: null };
+    // Count and page share one snapshot, so concurrent inserts/deletes cannot
+    // make the reported total disagree with this response's page.
+    return db.$transaction(async tx => {
+      const pagination = projectPageMetadata(await tx.clientProject.count({ where: projectWhere }), requestedPage);
+      const clientProjects = await tx.clientProject.findMany({ ...args, where: projectWhere, skip: pagination.skip, take: pagination.pageSize });
+      return { clientProjects, pagination };
+    }, { isolationLevel: "RepeatableRead" });
+  }
+  const [partners, referrals, applications, overviewStats, clients, projectPage] = await Promise.all([
     canView[1] && wantPartners
       ? db.partner.findMany({
           orderBy: { createdAt: "desc" },
@@ -165,7 +264,13 @@ export async function GET(request: NextRequest) {
           },
         })
       : wantProjects && canView[3]
-        ? db.partner.findMany({
+        ? summary
+          ? db.partner.findMany({
+              where: { status: "ACTIVE" },
+              orderBy: { createdAt: "desc" },
+              select: { id: true, status: true, user: { select: { name: true, email: true } } },
+            })
+          : db.partner.findMany({
             orderBy: { createdAt: "desc" },
             where: { status: "ACTIVE" },
             include: {
@@ -198,14 +303,18 @@ export async function GET(request: NextRequest) {
         })
       : [],
     canView[0] && wantOverview
-      ? Promise.all([
-          db.user.count({ where: { OR: [{ role: "CLIENT" }, { clientEnabled: true }] } }),
-          db.clientProject.count(),
-          db.clientInvoice.count(),
-          db.partnerReferral.count(),
-          db.partner.count(),
-          db.ambassador.count(),
-        ])
+      ? db.$queryRaw<Array<{
+          clients: bigint; projects: bigint; invoices: bigint;
+          referrals: bigint; partners: bigint; ambassadors: bigint;
+        }>>`
+          SELECT
+            (SELECT count(*) FROM "User" WHERE "role" = 'CLIENT' OR "clientEnabled" = true) AS clients,
+            (SELECT count(*) FROM "ClientProject") AS projects,
+            (SELECT count(*) FROM "ClientInvoice") AS invoices,
+            (SELECT count(*) FROM "PartnerReferral") AS referrals,
+            (SELECT count(*) FROM "Partner") AS partners,
+            (SELECT count(*) FROM "Ambassador") AS ambassadors
+        `.then(([stats]) => [stats.clients, stats.projects, stats.invoices, stats.referrals, stats.partners, stats.ambassadors].map(Number))
       : Promise.resolve([0, 0, 0, 0, 0, 0]),
     canView[3] && wantProjects
       ? db.user.findMany({
@@ -215,57 +324,10 @@ export async function GET(request: NextRequest) {
         })
       : [],
     canView[3] && wantProjects
-      ? db.clientProject.findMany({
-          orderBy: { createdAt: "desc" },
-          select: {
-            id: true,
-            title: true,
-            description: true,
-            agreementDetails: true,
-            financialPlan: true,
-            stages: true,
-            links: true,
-            notes: true,
-            status: true,
-            progress: true,
-            currency: true,
-            dueAt: true,
-            createdAt: true,
-            client: { select: { id: true, name: true, email: true } },
-            referral: {
-              select: {
-                ambassador: {
-                  select: {
-                    id: true,
-                    user: { select: { name: true, email: true } },
-                  },
-                },
-              },
-            },
-            partnerAssignments: {
-              orderBy: { createdAt: "asc" },
-              select: {
-                id: true,
-                status: true,
-                progress: true,
-                tasks: true,
-                deliverables: true,
-                feeAmount: true,
-                feeCurrency: true,
-                paymentStatus: true,
-                dueAt: true,
-                partner: {
-                  select: {
-                    id: true,
-                    user: { select: { name: true, email: true } },
-                  },
-                },
-              },
-            },
-          },
-        })
-      : [],
+      ? loadProjectPage()
+      : { clientProjects: [], pagination: null },
   ]);
+  const { clientProjects, pagination } = projectPage;
 
   const projects = clientProjects.map((project) => {
     const assignments = project.partnerAssignments;
@@ -275,22 +337,27 @@ export async function GET(request: NextRequest) {
       id: project.id,
       title: project.title,
       description: project.description,
-      agreementDetails: project.agreementDetails,
-      financialPlan: project.financialPlan,
-      stages: project.stages,
-      links: project.links,
-      notes: project.notes,
+      ...(!summary ? { agreementDetails: project.agreementDetails, financialPlan: project.financialPlan, stages: project.stages, links: project.links, notes: project.notes } : {}),
       clientStatus: project.status,
       projectCurrency: project.currency,
       status: project.status,
       progress: project.progress,
-      tasks: [...new Set(assignments.flatMap((item) => item.tasks))],
-      deliverables: [...new Set(assignments.flatMap((item) => item.deliverables))],
+      ...(!summary ? { tasks: [...new Set(assignments.flatMap((item) => item.tasks))], deliverables: [...new Set(assignments.flatMap((item) => item.deliverables))] } : {}),
       feeAmount: assignment?.feeAmount || null,
       feeCurrency: assignment?.feeCurrency || project.currency,
       paymentStatus: assignment?.paymentStatus || "PENDING",
+      // Same gross stage-payment facts as the execution view; no refund-net or
+      // commission values are changed. One batched relation load, not per card.
+      stageFinancialSummary: {
+        totalAmount: project.projectStages.reduce((sum, stage) => sum + Number(stage.amount), 0),
+        paidAmount: project.projectStages.filter(stage => stage.paymentStatus === "PAID").reduce((sum, stage) => sum + Number(stage.amount), 0),
+      },
+      stagePartnerNames: [...new Set(project.projectStages.flatMap(stage =>
+        stage.partnerAssignments.map(assignment => assignment.partner.user.name || assignment.partner.user.email),
+      ))],
       dueAt: project.dueAt,
       createdAt: project.createdAt,
+      updatedAt: project.updatedAt,
       clientId: project.client.id,
       clientName: project.client.name || project.client.email,
       clientEmail: project.client.email,
@@ -327,6 +394,7 @@ export async function GET(request: NextRequest) {
     referrals,
     clients,
     projects,
+    ...(pagination ? { pagination: { page: pagination.page, pageCount: pagination.pageCount, total: pagination.total, pageSize: pagination.pageSize } } : {}),
     stats,
     access: { overview: canView[0], partners: canView[1], referrals: canView[2], projects: canView[3] },
   });
@@ -345,7 +413,7 @@ export async function PATCH(request: NextRequest) {
   if (body?.entity === "application_review") {
     const access = await currentAdminAccess(request);
     if (!access || !(access.isOwner || access.permissions.includes("partners"))) {
-      return NextResponse.json({ error: "لا تملك صلاحية إدارة طلبات الشركاء" }, { status: 403 });
+      return NextResponse.json(adminPermissionError(request, "partnerApplications", "FORBIDDEN"), { status: 403 });
     }
     const reviewState = textValue(body?.reviewState, 30);
     if (!["NEW", "IN_REVIEW", "NEEDS_INFO"].includes(reviewState)) {
@@ -364,7 +432,7 @@ export async function PATCH(request: NextRequest) {
   if (body?.entity === "application") {
     const access = await currentAdminAccess(request);
     if (!access || !(access.isOwner || access.permissions.includes("partners"))) {
-      return NextResponse.json({ error: "لا تملك صلاحية إدارة الشركاء" }, { status: 403 });
+      return NextResponse.json(adminPermissionError(request, "partners", "FORBIDDEN"), { status: 403 });
     }
     const notes = typeof body?.notes === "string" ? body.notes.trim() : "";
     if (!["ACCEPTED", "REJECTED"].includes(status)) {
@@ -405,7 +473,7 @@ export async function PATCH(request: NextRequest) {
 
   if (body?.entity === "partner_profile") {
     if (!(await canAdmin(request, "partners"))) {
-      return NextResponse.json({ error: "لا تملك صلاحية إدارة الشركاء" }, { status: 403 });
+      return NextResponse.json(adminPermissionError(request, "partners", "FORBIDDEN"), { status: 403 });
     }
     const access = await currentAdminAccess(request);
     const partner = await db.partner.findUnique({
@@ -488,7 +556,7 @@ export async function PATCH(request: NextRequest) {
   if (body?.entity === "partner_note") {
     const access = await currentAdminAccess(request);
     if (!access || !(access.isOwner || access.permissions.includes("partners"))) {
-      return NextResponse.json({ error: "لا تملك صلاحية إدارة الشركاء" }, { status: 403 });
+      return NextResponse.json(adminPermissionError(request, "partners", "FORBIDDEN"), { status: 403 });
     }
     const note = textValue(body?.note, 2000);
     if (!note) return NextResponse.json({ error: "اكتب الملاحظة الإدارية أولًا" }, { status: 400 });
@@ -506,7 +574,7 @@ export async function PATCH(request: NextRequest) {
 
   if (body?.entity === "partner_assignment") {
     if (!(await canAdmin(request, "partners"))) {
-      return NextResponse.json({ error: "لا تملك صلاحية إدارة الشركاء" }, { status: 403 });
+      return NextResponse.json(adminPermissionError(request, "partners", "FORBIDDEN"), { status: 403 });
     }
     const paymentError = legacyPartnerPaymentError(body);
     if (paymentError) return NextResponse.json({ error: paymentError, code: "LEGACY_PARTNER_PAYMENT_DISABLED" }, { status: 409 });
@@ -542,7 +610,7 @@ export async function PATCH(request: NextRequest) {
 
   if (body?.entity === "account") {
     if (!(await canAdmin(request, "partners"))) {
-      return NextResponse.json({ error: "لا تملك صلاحية إدارة الشركاء" }, { status: 403 });
+      return NextResponse.json(adminPermissionError(request, "partners", "FORBIDDEN"), { status: 403 });
     }
     const partner = await db.partner.findUnique({ where: { id }, select: { id: true, userId: true, phone: true, user: { select: { phone: true } } } });
     if (!partner) return NextResponse.json({ error: "حساب الشريك غير موجود" }, { status: 404 });
@@ -561,15 +629,17 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (body?.entity === "project_update") {
-    if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+    if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
     const access = await currentAdminAccess(request);
-    if (!access || !(access.isOwner || access.permissions.includes("projects"))) return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
+    if (!access || !(access.isOwner || access.permissions.includes("projects"))) return NextResponse.json(adminPermissionError(request, "projects", "FORBIDDEN"), { status: 403 });
     const paymentError = legacyPartnerPaymentError(body);
     if (paymentError) return NextResponse.json({ error: paymentError, code: "LEGACY_PARTNER_PAYMENT_DISABLED" }, { status: 409 });
     const projectId = typeof body?.projectId === "string" ? body.projectId.trim() : id;
     if (!projectId) return NextResponse.json({ error: "المشروع مطلوب" }, { status: 400 });
-    const title = typeof body?.title === "string" ? body.title.trim() : "";
-    if (!title) return NextResponse.json({ error: "اسم المشروع مطلوب" }, { status: 400 });
+    const expectedUpdatedAt = parseProjectRevision(body.expectedUpdatedAt);
+    if (!expectedUpdatedAt) return NextResponse.json({ error: "INVALID_REVISION" }, { status: 400 });
+    const title = typeof body.title === "string" ? body.title.trim() : undefined;
+    if (body.title !== undefined && !title) return NextResponse.json({ error: "اسم المشروع مطلوب" }, { status: 400 });
     const dueAt = body?.dueAt === undefined ? undefined : body?.dueAt ? new Date(body.dueAt) : null;
     if (dueAt && Number.isNaN(dueAt.getTime())) return NextResponse.json({ error: "موعد التسليم غير صالح" }, { status: 400 });
     const parsedLinks = body.links !== undefined ? parseProjectLinks(body.links) : null;
@@ -582,6 +652,7 @@ export async function PATCH(request: NextRequest) {
         include: { partnerAssignments: { select: { id: true, partnerId: true } }, _count: { select: { projectStages: true } } },
       });
       if (!existing) return NextResponse.json({ error: "المشروع غير موجود" }, { status: 404 });
+      if (existing.updatedAt.getTime() !== expectedUpdatedAt.getTime()) return NextResponse.json({ error: "EDIT_CONFLICT", currentUpdatedAt: existing.updatedAt }, { status: 409 });
       const structured = existing._count.projectStages > 0;
       const policy = projectMetadataPolicy(existing, body, "projectStatus", structured);
       if (policy.error) return NextResponse.json({ error: policy.error, code: "PROJECT_EXECUTION_LOCKED" }, { status: 409 });
@@ -592,39 +663,42 @@ export async function PATCH(request: NextRequest) {
       if (newPartnerIds.length && await tx.partner.count({ where: { id: { in: newPartnerIds }, status: "ACTIVE", user: { isActive: true } } }) !== newPartnerIds.length) {
         return NextResponse.json({ error: "أحد الشركاء المحددين غير موجود أو غير نشط" }, { status: 404 });
       }
-      const clientProject = await tx.clientProject.update({ where: { id: existing.id }, data: {
-        title,
+      const changes: Prisma.ClientProjectUpdateInput = {
+        ...(title !== undefined ? { title } : {}),
         ...(typeof body.description === "string" ? { description: body.description.trim() || null } : {}),
         ...(typeof body.agreementDetails === "string" ? { agreementDetails: body.agreementDetails.trim() || null } : {}),
         ...(parsedLinks ? { links: parsedLinks.links } : {}),
         ...(typeof body.notes === "string" ? { notes: body.notes.trim() || null } : {}),
         ...(dueAt !== undefined ? { dueAt } : {}),
         ...(policy.archivalStatus ? { status: policy.archivalStatus } : {}),
-      } });
-      if (existing.partnerAssignments.length) {
+      };
+      if (!Object.keys(changes).length && !newPartnerIds.length) return NextResponse.json({ project: existing, assignmentsAdded: 0 });
+      const clientProject = await tx.clientProject.update({ where: { id: existing.id, updatedAt: expectedUpdatedAt }, data: { ...changes, updatedAt: nextProjectRevision(existing.updatedAt) } });
+      const savedTitle = clientProject.title;
+      if (existing.partnerAssignments.length && (title !== undefined || typeof body.description === "string" || dueAt !== undefined || policy.archivalStatus)) {
         await tx.partnerProject.updateMany({ where: { clientProjectId: existing.id }, data: {
-          title, description: clientProject.description, dueAt: clientProject.dueAt,
+          title: savedTitle, description: clientProject.description, dueAt: clientProject.dueAt,
           ...(policy.archivalStatus ? { status: policy.archivalStatus } : {}),
         } });
       }
       for (const partnerId of newPartnerIds) {
         await tx.partnerProject.create({ data: {
-          partnerId, clientProjectId: existing.id, title, description: clientProject.description,
+          partnerId, clientProjectId: existing.id, title: savedTitle, description: clientProject.description,
           status: clientProject.status === "PLANNING" ? "ASSIGNED" : clientProject.status,
           progress: clientProject.progress, feeCurrency: clientProject.currency, paymentStatus: "PENDING", paidAt: null, dueAt: clientProject.dueAt,
         } });
-        await writeAdminAudit(tx, { actorId: access.userId, action: "PARTNER_PROJECT_ASSIGNED", category: "POSITIVE", entityType: "PARTNER", entityId: partnerId, entityLabel: title, after: { projectId: existing.id } });
+        await writeAdminAudit(tx, { actorId: access.userId, action: "PARTNER_PROJECT_ASSIGNED", category: "POSITIVE", entityType: "PARTNER", entityId: partnerId, entityLabel: savedTitle, after: { projectId: existing.id } });
       }
-      await tx.clientNotification.create({ data: { clientId: existing.clientId, title: "تم تحديث المشروع", body: `${title} — الإنجاز ${clientProject.progress}%`, section: "projects" } });
-      await writeAdminAudit(tx, { actorId: access.userId, action: "PROJECT_UPDATED", category: policy.archivalStatus === "CANCELLED" ? "SENSITIVE" : "NORMAL", entityType: "CLIENT_PROJECT", entityId: existing.id, entityLabel: title, before: { title: existing.title, status: existing.status, partnerIds: [...existingPartnerIds] }, after: { title, status: clientProject.status, partnerIds: [...existingPartnerIds, ...newPartnerIds] } });
+      await tx.clientNotification.create({ data: { clientId: existing.clientId, title: "تم تحديث المشروع", body: `${savedTitle} — الإنجاز ${clientProject.progress}%`, section: "projects" } });
+      await writeAdminAudit(tx, { actorId: access.userId, action: "PROJECT_UPDATED", category: policy.archivalStatus === "CANCELLED" ? "SENSITIVE" : "NORMAL", entityType: "CLIENT_PROJECT", entityId: existing.id, entityLabel: savedTitle, before: { title: existing.title, status: existing.status, partnerIds: [...existingPartnerIds] }, after: { title: savedTitle, status: clientProject.status, partnerIds: [...existingPartnerIds, ...newPartnerIds] } });
       return NextResponse.json({ project: clientProject, assignmentsAdded: newPartnerIds.length });
     });
   }
 
   if (body?.entity === "project") {
-    if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+    if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
     const access = await currentAdminAccess(request);
-    if (!access || !(access.isOwner || access.permissions.includes("projects"))) return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
+    if (!access || !(access.isOwner || access.permissions.includes("projects"))) return NextResponse.json(adminPermissionError(request, "projects", "FORBIDDEN"), { status: 403 });
     const paymentError = legacyPartnerPaymentError(body);
     if (paymentError) return NextResponse.json({ error: paymentError, code: "LEGACY_PARTNER_PAYMENT_DISABLED" }, { status: 409 });
     // The old entry point may no longer create a separate unstructured project.
@@ -636,16 +710,22 @@ export async function PATCH(request: NextRequest) {
   }
 
   if (entity === "referral") {
-    if (!(await canAdmin(request, "referrals"))) return NextResponse.json({ error: "لا تملك هذه الصلاحية" }, { status: 403 });
+    if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
+    if (!(await canAdmin(request, "referrals"))) return NextResponse.json(adminPermissionError(request, "referrals", "FORBIDDEN"), { status: 403 });
     if (!["NEW", "CONTACTED", "INTERESTED", "AWAITING_RESPONSE", "NOT_INTERESTED"].includes(status)) {
       return NextResponse.json({ error: "حالة الإحالة غير صالحة" }, { status: 400 });
     }
-    const referral = await db.partnerReferral.update({ where: { id }, data: { status } });
-    return NextResponse.json({ referral });
+    // Keep one version-checked financial/status writer for both legacy and current callers.
+    const { PATCH: updateReferral } = await import("@/app/api/admin/referrals/route");
+    const headers = new Headers(request.headers);
+    headers.delete("content-length");
+    return updateReferral(new NextRequest(new URL("/api/admin/referrals", request.url), {
+      method: "PATCH", headers, body: JSON.stringify({ id, status, expectedUpdatedAt: body.expectedUpdatedAt }),
+    }));
   }
 
   const access = await currentAdminAccess(request);
-  if (!access || !(access.isOwner || access.permissions.includes("partners"))) return NextResponse.json({ error: "لا تملك صلاحية إدارة الشركاء" }, { status: 403 });
+  if (!access || !(access.isOwner || access.permissions.includes("partners"))) return NextResponse.json(adminPermissionError(request, "partners", "FORBIDDEN"), { status: 403 });
   if (!["ACTIVE", "PENDING", "SUSPENDED"].includes(status)) {
     return NextResponse.json({ error: "حالة الشريك غير صالحة" }, { status: 400 });
   }

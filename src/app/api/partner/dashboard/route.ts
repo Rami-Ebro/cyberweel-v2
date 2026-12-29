@@ -1,7 +1,8 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { db } from "@/lib/db";
 import { canAdmin } from "@/lib/admin-permissions";
 import { PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import {
   getStagePartnerAssignment,
   listStagePartnerAssignments,
@@ -151,7 +152,7 @@ async function submissionsForAssignments(assignmentIds: string[]) {
 
 export async function GET(request: NextRequest) {
   const user = await dashboardPartner(request);
-  if (!user) return NextResponse.json({ error: "الحساب غير متاح" }, { status: 401 });
+  if (!user) return NextResponse.json(adminPermissionError(request, "unavailableAccount", "UNAUTHORIZED"), { status: 401 });
 
   const [stageRows, legacyAssignments] = await Promise.all([
     listStagePartnerAssignments({ partnerId: user.partner!.id }),
@@ -218,10 +219,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
 
   const user = await currentPartner(request);
-  if (!user) return NextResponse.json({ error: "الحساب غير متاح" }, { status: 401 });
+  if (!user) return NextResponse.json(adminPermissionError(request, "unavailableAccount", "UNAUTHORIZED"), { status: 401 });
 
   const body = await request.json().catch(() => null);
   const projectId = typeof body?.projectId === "string" ? body.projectId : "";

@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchDashboardAuth } from "@/lib/dashboard-request";
+
 import Link from "next/link";
 import { ArrowLeft, Eye, EyeOff, LogIn } from "lucide-react";
 import { FormEvent, useState } from "react";
@@ -23,7 +25,7 @@ export default function LoginPage() {
     const form = new FormData(event.currentTarget);
 
     try {
-      const response = await fetch("/api/partner/login", {
+      const response = await fetchDashboardAuth("/api/partner/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

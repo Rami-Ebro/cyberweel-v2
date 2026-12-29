@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
@@ -20,7 +21,7 @@ function validPermissions(value: unknown): string[] {
 
 export async function GET(request: NextRequest) {
   const owner = await requireOwner(request);
-  if (!owner) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!owner) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const members = await db.user.findMany({
     where: { role: "ADMIN" },
@@ -40,7 +41,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const owner = await requireOwner(request);
-  if (!owner) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!owner) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const body = await request.json().catch(() => null);
   const name = typeof body?.name === "string" ? body.name.trim() : "";
@@ -76,7 +77,7 @@ export async function POST(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   const owner = await requireOwner(request);
-  if (!owner) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!owner) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const body = await request.json().catch(() => null);
   const userId = typeof body?.userId === "string" ? body.userId : "";

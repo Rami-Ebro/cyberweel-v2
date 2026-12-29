@@ -1,8 +1,9 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { put } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 
 export const runtime = "nodejs";
 
@@ -21,8 +22,8 @@ function safeFileName(value: string) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
-  if (!(await requireRewardsAdmin(request))) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
+  if (!(await requireRewardsAdmin(request))) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim();
   if (!blobToken) return NextResponse.json({ error: "خدمة رفع الملفات غير مهيأة حاليًا" }, { status: 503 });

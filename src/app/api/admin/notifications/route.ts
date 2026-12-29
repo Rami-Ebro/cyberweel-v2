@@ -1,7 +1,8 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { currentAdminAccess } from "@/lib/admin-permissions";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import { adminNotificationScope, unreadAdminNotifications } from "@/lib/admin-notification-scope";
 
 const privateHeaders = { "Cache-Control": "private, no-store" };
@@ -9,7 +10,7 @@ const privateHeaders = { "Cache-Control": "private, no-store" };
 export async function GET(request: NextRequest) {
   const access = await currentAdminAccess(request);
   const scope = access && adminNotificationScope(access);
-  if (!access || !scope) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403, headers: privateHeaders });
+  if (!access || !scope) return NextResponse.json(adminPermissionError(request, "action", "FORBIDDEN", true), { status: 403, headers: privateHeaders });
 
   const [rows, unread] = await Promise.all([
     db.adminNotification.findMany({
@@ -37,10 +38,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const access = await currentAdminAccess(request);
   const scope = access && adminNotificationScope(access);
-  if (!access || !scope) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403, headers: privateHeaders });
+  if (!access || !scope) return NextResponse.json(adminPermissionError(request, "action", "FORBIDDEN", true), { status: 403, headers: privateHeaders });
 
   const body = await request.json().catch(() => null);
   const readAt = new Date();

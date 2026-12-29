@@ -1,5 +1,9 @@
 "use client";
 
+import { fetchDashboardJson } from "@/lib/dashboard-request";
+
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, ExternalLink, FileUp, History, Paperclip, Send, Trash2, X } from "lucide-react";
@@ -164,8 +168,7 @@ export function PartnerDeliveryWorkspace() {
       });
     };
     syncGuard();
-    const observer = new MutationObserver(syncGuard);
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const observer = observeDashboardDom(syncGuard, { childList: true, subtree: true, characterData: true });
     return () => observer.disconnect();
   }, [mounted]);
 
@@ -174,8 +177,8 @@ export function PartnerDeliveryWorkspace() {
     try {
       const previewId = new URLSearchParams(window.location.search).get("adminPreview");
       const endpoint = previewId ? `/api/partner/dashboard?adminPreview=${encodeURIComponent(previewId)}` : "/api/partner/dashboard";
-      const response = await fetch(endpoint, { cache: "no-store" });
-      const payload = await response.json().catch(() => null);
+      const response = await fetchDashboardJson<DashboardPayload & { error?: string }>(endpoint);
+      const payload = response.payload;
       if (!response.ok) throw new Error(payload?.error || "تعذر تحميل إسنادات الشريك");
       setDashboard(payload);
 

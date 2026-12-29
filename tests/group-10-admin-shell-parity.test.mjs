@@ -11,8 +11,9 @@ test("Group 10 resolves admin shell access on the server and provides it once at
   assert.match(layout, /AdminShellAccessProvider access=\{access\}/);
   assert.match(auth, /getAdminShellAccess/);
   assert.doesNotMatch(auth, /verifySessionToken\(cookieStore\.get\(ADMIN_SESSION_COOKIE\)/);
-  assert.match(auth, /user\.adminProfile\.isOwner/);
-  assert.match(auth, /user\.adminProfile\.permissions\.filter/);
+  assert.match(auth, /readAdminSession\(cookieStore.get\(PARTNER_SESSION_COOKIE\)/);
+  assert.match(auth, /session\.isOwner/);
+  assert.match(auth, /session\.permissions\.filter/);
 });
 
 test("Group 10 canonical shell filters navigation with server-resolved permissions", () => {

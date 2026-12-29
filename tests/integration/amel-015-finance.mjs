@@ -22,8 +22,9 @@ async function req(path,body,session='',status=200,method=body===undefined?'GET'
 const pw='QA-only-AMPLE-015!abcdef';
 const login=async(email,label)=> (await req('/api/partner/login',{identifier:email,password:pw},'',200,'POST',label)).cookie;
 const clientData=i=>({name:'AMEL015 Synthetic Client '+i,email:'client'+i+'@example.invalid',phone:'20255501'+String(i).padStart(2,'0'),company:'AMEL015 Test Company '+i,needs:'Synthetic testing only',contactMethod:'Email',notes:'QA only'});
-const approve=async(id,session)=>req('/api/admin/referrals',{id,status:'INTERESTED',adminDecision:'ACCEPTED',commissionStatus:'VERIFYING'},session,200,'PATCH','Accept and save referral');
-const conversion=async(d,referralId,session)=>req('/api/admin/clients',{...d,referralId,password:pw,sendInvite:false,preferredLanguage:'en'},session,201,'POST','Convert approved referral');
+const referralRevision=async(id,session)=>(await req('/api/admin/referrals?mode=detail&id='+encodeURIComponent(id),undefined,session)).body.referral.updatedAt;
+const approve=async(id,session)=>req('/api/admin/referrals',{id,expectedUpdatedAt:await referralRevision(id,session),status:'INTERESTED',adminDecision:'ACCEPTED',commissionStatus:'VERIFYING'},session,200,'PATCH','Accept and save referral');
+const conversion=async(d,referralId,session)=>req('/api/admin/clients',{...d,referralId,expectedUpdatedAt:await referralRevision(referralId,session),password:pw,sendInvite:false,preferredLanguage:'en'},session,201,'POST','Convert approved referral');
 const project=async(cid,rid,session,title='AMEL015 Contract',stages='Discovery\nDelivery',financialPlan='400\n600')=>{
  const response=await req('/api/admin/projects',{clientId:cid,referralId:rid,title,currency:'USD',stages,financialPlan,agreementDetails:'Synthetic commercial agreement for QA only'},session,201,'POST','Create staged project');
  const pid=response.body.project.id;
@@ -64,10 +65,10 @@ try {
  const d=clientData(1);const referral=(await req('/api/ambassador/dashboard',d,b,201,'POST','Ambassador creates referral')).body.referral;
  check('Correct ambassador attribution',referral.ambassadorId===amb.id,{ambassadorId:referral.ambassadorId,referralId:referral.id});
  await req('/api/ambassador/dashboard',d,b,409,'POST','Reject duplicate referral');
- await req('/api/admin/clients',{...d,referralId:referral.id,password:pw,sendInvite:false},a,409,'POST','Reject conversion prior to approval');
+ await req('/api/admin/clients',{...d,referralId:referral.id,expectedUpdatedAt:await referralRevision(referral.id,a),password:pw,sendInvite:false},a,409,'POST','Reject conversion prior to approval');
  await approve(referral.id,a);
  const client=(await conversion(d,referral.id,a)).body.client;const c=await login(d.email,'Client login');
- await req('/api/admin/clients',{...d,referralId:referral.id,password:pw},a,409,'POST','Reject duplicate conversion');
+ await req('/api/admin/clients',{...d,referralId:referral.id,expectedUpdatedAt:await referralRevision(referral.id,a),password:pw},a,409,'POST','Reject duplicate conversion');
  const p=(await project(client.id,referral.id,a)).body.project;
  let ss=await sget(p.id,a);let [s1,s2]=ss.projectStages;let rewards=await rewardRows(p.id);
  check('Project attribution, two stages, one first invoice, expected rewards',p.referralId===referral.id&&Number(s1.amount)===400&&Number(s2.amount)===600&&Number(s1.invoice?.amount)===400&&s2.invoice===null&&rewards.length===2&&rewards.every(r=>r.status==='EXPECTED')&&rewards.map(r=>Number(r.amount)).join(',')==='40,60',{stages:ss.projectStages.map(x=>({name:x.name,amount:x.amount,invoice:x.invoice?.amount})),rewards:rewards.map(x=>({amount:String(x.amount),status:x.status})),rate:p.ambassadorRewardRate});

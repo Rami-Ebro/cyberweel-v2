@@ -1,5 +1,9 @@
 "use client";
 
+import { fetchDashboardJson } from "@/lib/dashboard-request";
+
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -156,8 +160,7 @@ export function PartnerHeaderTools() {
     };
 
     attach();
-    const observer = new MutationObserver(attach);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const observer = observeDashboardDom(attach, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, []);
 
@@ -190,9 +193,11 @@ export function PartnerHeaderTools() {
       const endpoint = previewId
         ? `/api/partner/dashboard?adminPreview=${encodeURIComponent(previewId)}`
         : "/api/partner/dashboard";
-      const response = await fetch(endpoint, { cache: "no-store" });
-      const payload = (await response.json().catch(() => null)) as DashboardPayload | null;
+      const response = await fetchDashboardJson<DashboardPayload>(endpoint);
+      const payload = response.payload;
       if (response.ok) setProjects(payload?.projects || []);
+    } catch {
+      // Keep the last successful notification summary on transient failure.
     } finally {
       setLoading(false);
     }

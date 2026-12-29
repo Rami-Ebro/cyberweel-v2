@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
 import { canAdmin, currentAdminAccess } from "@/lib/admin-permissions";
@@ -12,7 +13,7 @@ import { AdminUserProfileError, validatedAdminUserProfile } from "@/lib/admin-us
 import { DEFAULT_AMBASSADOR_REWARD_LEVELS, utcMonthRange } from "@/lib/ambassador-rewards";
 import { sendAmbassadorInvitation } from "@/lib/client-invitation";
 import { shouldSendAcceptanceInvitation } from "@/lib/account-invitation-policy";
-import { consumeRateLimitSubject, hasTrustedOrigin, invalidOriginResponse, rateLimitResponse } from "@/lib/request-security";
+import { consumeRateLimitSubject, hasTrustedOrigin, rateLimitResponse } from "@/lib/request-security";
 import { writeAdminAudit } from "@/lib/admin-audit";
 
 function rewardTotalsByCurrency(
@@ -40,7 +41,7 @@ function rewardTotalsByCurrency(
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await canAdmin(request, "ambassadors"))) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+  if (!(await canAdmin(request, "ambassadors"))) return NextResponse.json(adminPermissionError(request, "action", "FORBIDDEN", true), { status: 403 });
   const { start: monthStart, end: monthEnd } = utcMonthRange();
   const [ambassadors, applications, configuredRewardLevels] = await Promise.all([
     db.ambassador.findMany({
@@ -161,8 +162,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  if (!(await canAdmin(request, "ambassadors"))) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!(await canAdmin(request, "ambassadors"))) return NextResponse.json(adminPermissionError(request, "action", "FORBIDDEN", true), { status: 403 });
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const body = await request.json().catch(() => null);
   const notes = typeof body?.notes === "string" ? body.notes.trim() : "";
 

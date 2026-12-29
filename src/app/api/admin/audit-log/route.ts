@@ -1,9 +1,10 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { canAdmin } from "@/lib/admin-permissions";
 
 export async function GET(request: NextRequest) {
-  if (!(await canAdmin(request, "audit_log"))) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
+  if (!(await canAdmin(request, "audit_log"))) return NextResponse.json(adminPermissionError(request, "signin", "UNAUTHORIZED", true), { status: 401 });
   const params = request.nextUrl.searchParams;
   const q = params.get("q")?.trim() || "";
   const actorId = params.get("actorId")?.trim() || "";

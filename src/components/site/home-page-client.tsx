@@ -17,6 +17,7 @@ import { BRAND } from "@/lib/site-data";
 import { FinalHomeView } from "@/components/sections/final-home-view";
 import { ShareChallengeView } from "@/components/sections/share-challenge-view";
 import { DeferredAiAssistant } from "@/components/site/deferred-ai-assistant";
+import { Toaster } from "@/components/ui/sonner";
 import type { ViewId } from "@/lib/site-data";
 
 function ViewLoading() {
@@ -63,6 +64,7 @@ export function HomePageClient({ initialView = "home" }: HomePageClientProps) {
   return (
     <I18nProvider>
       <HomeInner initialView={initialView} />
+      <Toaster />
     </I18nProvider>
   );
 }

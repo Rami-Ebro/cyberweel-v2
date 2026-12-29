@@ -1,14 +1,15 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import { mutateFinancialAdjustment } from "@/lib/financial-adjustments";
 
 export async function GET(request: NextRequest) {
   const access = await currentAdminAccess(request);
   const refunds = access?.isOwner || access?.permissions.includes("invoices");
   const recoveries = access?.isOwner || access?.permissions.includes("rewards");
-  if (!refunds && !recoveries) return NextResponse.json({error:"غير مصرح"},{status:403});
+  if (!refunds && !recoveries) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403});
   return NextResponse.json({
     refunds: refunds ? await db.invoiceRefund.findMany({orderBy:{createdAt:"desc"},include:{originalInvoice:{select:{number:true,projectId:true}},corrections:{select:{amount:true,status:true}}}}) : [],
     corrections: refunds ? await db.refundCorrection.findMany({orderBy:{createdAt:"desc"},include:{refund:{select:{originalInvoice:{select:{number:true}}}}}}) : [],
@@ -18,12 +19,12 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const access=await currentAdminAccess(request);
   const input=await request.json().catch(()=>null);
   if(!input || typeof input!=="object" || !["refund","recovery","correction"].includes(input.kind) || !["create","approve","execute","cancel"].includes(input.verb)) return NextResponse.json({error:"بيانات العملية غير صالحة"},{status:400});
   const permission=input.kind==="recovery"?"rewards":"invoices";
-  if(!access || (!access.isOwner && !access.permissions.includes(permission)) || (input.verb==="approve"&&!access.isOwner)) return NextResponse.json({error:"غير مصرح"},{status:403});
+  if(!access || (!access.isOwner && !access.permissions.includes(permission)) || (input.verb==="approve"&&!access.isOwner)) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403});
   try {
     const row=await db.$transaction(tx=>mutateFinancialAdjustment(tx,input.kind,input.verb,input,access));
     return NextResponse.json({adjustment:row});

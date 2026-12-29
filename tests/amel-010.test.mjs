@@ -1,3 +1,4 @@
+import * as permissionMessages from "../src/lib/admin-permission-message.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,6 +13,7 @@ const { validatePhone, PHONE_ERROR_AR, partnerContactError } = phonePolicy;
 const src = path => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const fail = () => assert.fail("Unexpected dependency or write");
 const mocksBase = {
+  "@/lib/admin-permission-message": permissionMessages,
   "@/lib/partner-contact": phonePolicy,
   "next/server": { NextRequest, NextResponse },
   "@/lib/request-security": { hasTrustedOrigin: () => true, invalidOriginResponse: () => NextResponse.json({}, { status: 403 }), consumeRateLimit: async () => ({ allowed: true }), rateLimitResponse: fail },

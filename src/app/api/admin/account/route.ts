@@ -1,10 +1,11 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
 import { MAX_ACCOUNT_PASSWORD_LENGTH, requireCurrentPasswordForSensitiveAccountChange } from "@/lib/account-security";
-import { currentAdminAccess } from "@/lib/admin-permissions";
+import { currentAdminAccess, currentAdminAccount } from "@/lib/admin-permissions";
 import { AdminUserProfileError, validatedAdminUserProfile } from "@/lib/admin-user-profile";
 import { db } from "@/lib/db";
 import { hashPassword, normalizeEmail, PARTNER_SESSION_COOKIE, partnerSessionCookieOptions, readPartnerSession } from "@/lib/partner-auth";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
 
 async function currentAdmin(request: NextRequest) {
@@ -25,26 +26,26 @@ async function currentAdmin(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const [admin, access] = await Promise.all([currentAdmin(request), currentAdminAccess(request)]);
-  if (!admin || !access) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+  const admin = await currentAdminAccount(request);
+  if (!admin) return NextResponse.json(adminPermissionError(request, "forbidden", "UNAUTHORIZED"), { status: 401 });
   return NextResponse.json({
     admin: {
-      id: admin.id,
+      id: admin.userId,
       name: admin.name,
       email: admin.email,
       phone: admin.phone,
       createdAt: admin.createdAt,
-      isOwner: access.isOwner,
-      permissions: access.permissions,
+      isOwner: admin.isOwner,
+      permissions: admin.permissions,
     },
   });
 }
 
 export async function PATCH(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
 
   const [admin, access] = await Promise.all([currentAdmin(request), currentAdminAccess(request)]);
-  if (!admin || !access) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+  if (!admin || !access) return NextResponse.json(adminPermissionError(request, "forbidden", "UNAUTHORIZED"), { status: 401 });
 
   const body = await request.json().catch(() => null);
   const currentPassword = typeof body?.currentPassword === "string" ? body.currentPassword : "";

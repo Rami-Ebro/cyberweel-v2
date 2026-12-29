@@ -1,3 +1,4 @@
+import * as permissionMessages from "../src/lib/admin-permission-message.ts";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -10,7 +11,7 @@ function loadModule(path, mocks) {
   const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
   const testModule = { exports: {} };
-  new Function('require', 'module', 'exports', outputText)((id) => id in mocks ? mocks[id] : require(id), testModule, testModule.exports);
+  new Function('require', 'module', 'exports', outputText)((id) => id === "@/lib/admin-permission-message" ? permissionMessages : id in mocks ? mocks[id] : require(id), testModule, testModule.exports);
   return testModule.exports;
 }
 
@@ -27,7 +28,7 @@ function adminRoute({ sent = true, active = true, allowed = true, trusted = true
     '@/lib/request-security': { hasTrustedOrigin: () => trusted, invalidOriginResponse: () => Response.json({}, { status: 403 }), consumeRateLimitSubject: async () => ({ allowed }), rateLimitResponse: () => Response.json({}, { status: 429 }) },
     '@/lib/admin-audit': { writeAdminAudit: async (_, audit) => { events.push(['audit', audit]); } },
   });
-  const request = (entity = 'invitation') => ({ json: async () => ({ entity, id: 'a1', status: 'ACCEPTED' }), nextUrl: { origin: 'https://www.cyberweel.com' } });
+  const request = (entity = 'invitation') => ({ cookies: { get: () => undefined }, json: async () => ({ entity, id: 'a1', status: 'ACCEPTED' }), nextUrl: { origin: 'https://www.cyberweel.com' } });
   return { route, request, events };
 }
 

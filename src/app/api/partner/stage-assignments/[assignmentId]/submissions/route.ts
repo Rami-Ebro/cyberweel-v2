@@ -1,9 +1,10 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { get, head } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
 import { PARTNER_SESSION_COOKIE, readPartnerSession } from "@/lib/partner-auth";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import { getStagePartnerAssignment } from "@/lib/stage-partner-assignments";
 import {
   createStagePartnerSubmission,
@@ -107,16 +108,16 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   const [partnerId, admin] = await Promise.all([currentPartnerId(request), currentAdminAccess(request)]);
   const adminAllowed = Boolean(admin && (admin.isOwner || admin.permissions.includes("projects") || admin.permissions.includes("partners")));
-  if (partnerId !== assignment.partnerId && !adminAllowed) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (partnerId !== assignment.partnerId && !adminAllowed) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const submissions = await listStagePartnerSubmissions([assignmentId]);
   return NextResponse.json({ submissions: submissions.map(serializeStagePartnerSubmission) });
 }
 
 export async function POST(request: NextRequest, context: RouteContext) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const partnerId = await currentPartnerId(request);
-  if (!partnerId) return NextResponse.json({ error: "الحساب غير متاح" }, { status: 401 });
+  if (!partnerId) return NextResponse.json(adminPermissionError(request, "unavailableAccount", "UNAUTHORIZED"), { status: 401 });
 
   const { assignmentId } = await context.params;
   const assignment = await getStagePartnerAssignment(assignmentId, partnerId);

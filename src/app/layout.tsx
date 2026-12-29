@@ -3,10 +3,8 @@ import { requestLanguage } from "@/lib/request-language";
 import { LEGACY_LANGUAGE_BOOTSTRAP, LEGACY_LANGUAGE_GUARD } from "@/lib/legacy-language-bootstrap";
 import { Inter, Cormorant_Garamond, Noto_Sans_Arabic, Amiri } from "next/font/google";
 import "./globals.css";
-import { Toaster as Sonner } from "@/components/ui/sonner";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { DashboardI18nProvider } from "@/components/dashboard-i18n-provider";
-import { ProjectCreationExperience } from "@/components/project-creation-experience";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -167,8 +165,6 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteLd) }}
         />
         <DashboardI18nProvider initialLang={initialLang}>{children}</DashboardI18nProvider>
-        <ProjectCreationExperience />
-        <Sonner />
         <SpeedInsights />
       </body>
     </html>

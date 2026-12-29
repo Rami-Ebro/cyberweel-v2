@@ -1,5 +1,7 @@
 "use client";
 
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { useEffect } from "react";
 
 type Mode = "partner" | "ambassador" | "client";
@@ -30,7 +32,7 @@ function reserveLanguageSpace() {
   const languageRect = languageButton.getBoundingClientRect();
   if (languageRect.width <= 0 || languageRect.height <= 0) return;
 
-  for (const element of Array.from(document.querySelectorAll<HTMLElement>("button,a"))) {
+  for (const element of Array.from(document.querySelectorAll<HTMLElement>("button.fixed,a.fixed,button[style*=fixed],a[style*=fixed]"))) {
     if (element === languageButton || element.contains(languageButton) || languageButton.contains(element)) continue;
     const style = window.getComputedStyle(element);
     if (style.position !== "fixed") continue;
@@ -138,12 +140,11 @@ export function DashboardVisualPolish({ mode }: { mode: Mode }) {
     };
 
     sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    window.addEventListener("resize", sync);
+    const observer = observeDashboardDom(sync, { childList: true, subtree: true, characterData: true });
+    window.addEventListener("resize", observer.schedule);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", sync);
+      window.removeEventListener("resize", observer.schedule);
     };
   }, [mode]);
 

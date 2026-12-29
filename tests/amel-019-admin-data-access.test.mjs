@@ -1,3 +1,4 @@
+import * as permissionMessages from "../src/lib/admin-permission-message.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -5,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import test from "node:test";
 import ts from "typescript";
 import { Prisma } from "@prisma/client";
+import * as projectPagination from "../src/lib/project-pagination.ts";
 import { NextRequest, NextResponse } from "next/server.js";
 import { adminNotificationScope, unreadAdminNotifications } from "../src/lib/admin-notification-scope.ts";
 
@@ -17,6 +19,7 @@ function load(path, deps) {
   runInNewContext(outputText, {
     module: loaded, exports: loaded.exports, URL, Date, console,
     require(name) {
+      if (name === "@/lib/admin-permission-message") return permissionMessages;
       if (name === "next/server") return { NextRequest, NextResponse };
       if (name === "@prisma/client") return { Prisma };
       if (name === "node:crypto") return { randomBytes };
@@ -36,6 +39,7 @@ const forbidden = () => assert.fail("unexpected DB operation");
 function deps(db, viewer) {
   return {
     "@/lib/db": { db },
+    "@/lib/project-pagination": projectPagination,
     "@/lib/admin-permissions": { currentAdminAccess: async () => viewer, canAdmin: async (_req, p) => Boolean(viewer?.isOwner || viewer?.permissions.includes(p)) },
     "@/lib/request-security": { hasTrustedOrigin: r => r.headers.get("origin") === r.nextUrl.origin, invalidOriginResponse: () => NextResponse.json({}, { status: 403 }) },
     "@/lib/admin-notification-scope": { adminNotificationScope, unreadAdminNotifications },
@@ -49,6 +53,7 @@ function deps(db, viewer) {
     "@/lib/legacy-partner-payment-policy": {},
     "@/lib/stage-invoice-link": { lockProject: forbidden },
     "@/lib/project-metadata-policy": { projectMetadataPolicy: forbidden },
+    "@/lib/project-edit-revision": { parseProjectRevision: forbidden, nextProjectRevision: forbidden },
     "@/app/api/admin/projects/route": { POST: forbidden },
   };
 }
@@ -182,11 +187,15 @@ test("ambassador status response contains only ID, new status and active flag, e
 });
 
 test("overview-only receives aggregate counts and no detailed referral query", async () => {
-  const count=async()=>5;
-  const db={user:{count},clientProject:{count},clientInvoice:{count},partnerReferral:{count,findMany:forbidden},partner:{count},ambassador:{count}};
+  let aggregateCalls=0;
+  const db={$queryRaw:async (parts) => {
+    aggregateCalls++;
+    assert.match(parts.join(""), /"role" = 'CLIENT' OR "clientEnabled" = true/);
+    return [{clients:5n,projects:5n,invoices:5n,referrals:5n,partners:5n,ambassadors:5n}];
+  }, partnerReferral:{findMany:forbidden}};
   const route=load("src/app/api/admin/partners/route.ts",deps(db, access("admin",["overview"])));
   const result=await route.GET(request("/api/admin/partners?scope=all")).then(r=>r.json());
-  assert.equal(result.stats.referrals,5); assert.deepEqual(result.referrals,[]);
+  assert.equal(result.stats.referrals,5); assert.deepEqual(result.referrals,[]); assert.equal(aggregateCalls,1);
 });
 test("project-only cannot query full referral record and permitted overview row projection never asks for financial, payout or contact fields",async()=>{
   const count=async()=>0;

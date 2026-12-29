@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { currentAdminAccess } from "@/lib/admin-permissions";
@@ -5,12 +6,12 @@ import { currentAdminAccess } from "@/lib/admin-permissions";
 const headers = { "Cache-Control": "private, no-store" };
 export async function GET(request: NextRequest) {
   const access = await currentAdminAccess(request);
-  if (!access || !(access.isOwner || access.permissions.includes("referrals"))) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403, headers });
+  if (!access || !(access.isOwner || access.permissions.includes("referrals"))) return NextResponse.json(adminPermissionError(request, "action", "FORBIDDEN", true), { status: 403, headers });
   const canDownload = access.isOwner || access.permissions.includes("files");
   const id = request.nextUrl.searchParams.get("id");
   const attachment = request.nextUrl.searchParams.get("attachment");
   if (attachment !== null) {
-    if (!canDownload) return NextResponse.json({ error: "FORBIDDEN" }, { status: 403, headers });
+    if (!canDownload) return NextResponse.json(adminPermissionError(request, "action", "FORBIDDEN", true), { status: 403, headers });
     if (!id || !/^[0-2]$/.test(attachment)) return NextResponse.json({ error: "INVALID" }, { status: 400, headers });
     const row = await db.publicRequest.findUnique({ where: { id }, select: { attachments: true } });
     const file = Array.isArray(row?.attachments) ? row.attachments[Number(attachment)] : null;

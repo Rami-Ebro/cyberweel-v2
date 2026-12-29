@@ -1,10 +1,11 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { rewardRateForNewProject, syncStageReward } from "@/lib/ambassador-rewards";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { db } from "@/lib/db";
 import { projectCreationStages } from "@/lib/first-stage-invoice";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 
 function stringList(value: unknown) {
   if (Array.isArray(value)) {
@@ -43,10 +44,10 @@ function parseLinks(value: unknown) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const access = await currentAdminAccess(request);
   if (!access || !(access.isOwner || access.permissions.includes("projects"))) {
-    return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
+    return NextResponse.json(adminPermissionError(request, "projects", "FORBIDDEN"), { status: 403 });
   }
 
   const body = await request.json().catch(() => null);

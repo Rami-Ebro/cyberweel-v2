@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { db } from "@/lib/db";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { rewardRateForNewProject } from "@/lib/ambassador-rewards";
@@ -7,7 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 export async function POST(request: NextRequest) {
   const access = await currentAdminAccess(request);
   if (!access || !(access.isOwner || access.permissions.includes("projects"))) {
-    return NextResponse.json({ error: "لا تملك صلاحية إدارة المشاريع" }, { status: 403 });
+    return NextResponse.json(adminPermissionError(request, "projects", "FORBIDDEN"), { status: 403 });
   }
 
   const body = await request.json().catch(() => null);
