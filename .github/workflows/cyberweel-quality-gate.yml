@@ -1,13 +1,9 @@
-# AMEL-028 candidate (QA only). The check becomes mandatory only when the main ruleset
-# explicitly requires its observed GitHub Actions check name.
-name: AMEL-028 quality gate
+# AMEL-030 isolated CI envelope: does not deploy. The checkout is the exact guard-free release commit.
+name: AMEL-030 exact-release quality gate
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
-  merge_group:
-    types: [checks_requested]
+  push:
+    branches: [amel/qa-030]
 
 permissions:
   contents: read
@@ -53,16 +49,31 @@ jobs:
       CRON_SECRET: ''
       RESEND_WEBHOOK_SECRET: ''
     steps:
-      - name: Checkout candidate merge commit
+      - name: Checkout exact guard-free release
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: 7a9e74577c7c07b84191076be78a8bb0e3e32b18
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify frozen release tree and absence of QA guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "7a9e74577c7c07b84191076be78a8bb0e3e32b18"
+          test "$(git rev-parse HEAD^{tree})" = "018a3d028eeab837e50d7541964a3d52289f66bf"
+          test ! -e vercel.json
+          test ! -e scripts/amel-029-ci-only.mjs
+          test ! -e scripts/amel-030-ci-only.mjs
+          test ! -e src/app/api/qa029-fixture
+          test ! -e src/app/api/qa030-fixture
+          git diff --exit-code
+          echo "AMEL-030 exact release verified: 7a9e74577c7c07b84191076be78a8bb0e3e32b18 tree 018a3d028eeab837e50d7541964a3d52289f66bf"
 
       - name: Scan new commits for secrets
         shell: bash
         env:
-          CI_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          CI_BASE: 5569d706ac3c8ddadd04f1cd2e8be418690b0444
         run: |
           set -euo pipefail
           [[ "$CI_BASE" =~ ^[0-9a-f]{40}$ ]]

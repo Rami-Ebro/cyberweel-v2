@@ -3,6 +3,8 @@
   "version": "0.2.0",
   "private": true,
   "scripts": {
+    "preinstall": "node scripts/amel-030-ci-only.mjs",
+    "prebuild": "node scripts/amel-030-ci-only.mjs",
     "dev": "next dev -p 3000",
     "build": "node scripts/prepare-production-db.mjs && prisma generate && next build",
     "start": "next start",
