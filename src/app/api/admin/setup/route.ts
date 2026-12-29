@@ -1,18 +1,18 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { db } from "@/lib/db";
 import { hashPassword, normalizeEmail } from "@/lib/partner-auth";
 import {
   consumeRateLimit,
   hasTrustedOrigin,
-  invalidOriginResponse,
   rateLimitResponse,
   safeSecretEqual,
 } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   if (process.env.ADMIN_SETUP_ENABLED !== "true") {
-    return NextResponse.json({ error: "غير موجود" }, { status: 404 });
+    return NextResponse.json(adminPermissionError(request, "notFound", "NOT_FOUND"), { status: 404 });
   }
 
   const rateLimit = await consumeRateLimit(request, {
@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
 
   const key = request.headers.get("x-admin-key");
   if (!safeSecretEqual(key, process.env.PARTNER_ADMIN_KEY)) {
-    return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+    return NextResponse.json(adminPermissionError(request, "forbidden", "UNAUTHORIZED"), { status: 401 });
   }
 
   const existingOwner = await db.adminProfile.findFirst({

@@ -1,5 +1,7 @@
 "use client";
 
+import { fetchDashboardAuth } from "@/lib/dashboard-request";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useState } from "react";
@@ -117,7 +119,7 @@ export function AdminShell({ active, eyebrow = "مركز التحكم", title, d
   async function logout() {
     setLoggingOut(true);
     try {
-      await fetch("/api/partner/logout", { method: "POST" });
+      await fetchDashboardAuth("/api/partner/logout", { method: "POST" });
     } finally {
       router.replace("/login");
       router.refresh();
@@ -138,7 +140,7 @@ export function AdminShell({ active, eyebrow = "مركز التحكم", title, d
           className={`fixed inset-y-0 right-0 z-50 flex w-[min(290px,calc(100vw-1rem))] flex-col overflow-y-auto overscroll-contain bg-[#111827] p-5 text-white shadow-2xl transition-transform lg:sticky lg:top-0 lg:h-screen lg:max-h-screen lg:w-auto lg:translate-x-0 lg:shadow-none ${menuOpen ? "translate-x-0" : "translate-x-full"}`}
         >
           <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-5">
-            <Link href="/" onClick={() => setMenuOpen(false)} className="flex min-w-0 items-center gap-3">
+            <Link prefetch={false} href="/" onClick={() => setMenuOpen(false)} className="flex min-w-0 items-center gap-3">
               <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-white"><Logo size={36} /></span>
               <span><span className="block font-black">CyberWeel</span><span className="text-xs text-white/50">لوحة الإدارة</span></span>
             </Link>
@@ -159,6 +161,7 @@ export function AdminShell({ active, eyebrow = "مركز التحكم", title, d
                 <Link
                   key={item.key}
                   href={href}
+                  prefetch={false}
                   aria-current={selected ? "page" : undefined}
                   onClick={() => setMenuOpen(false)}
                   className={`flex items-center gap-3 rounded-xl px-4 py-3 text-right text-sm font-bold transition ${selected ? "bg-[#B89A5A] text-[#111827]" : "text-white/70 hover:bg-white/10 hover:text-white"}`}
@@ -170,7 +173,7 @@ export function AdminShell({ active, eyebrow = "مركز التحكم", title, d
             })}
           </nav>
           <div className="mt-auto grid shrink-0 gap-2 pt-8 lg:pt-4">
-            <Link href="/" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 rounded-xl bg-[#B89A5A] px-4 py-3 font-black text-[#111827]"><Home className="h-5 w-5" />العودة إلى الموقع</Link>
+            <Link prefetch={false} href="/" onClick={() => setMenuOpen(false)} className="flex items-center gap-3 rounded-xl bg-[#B89A5A] px-4 py-3 font-black text-[#111827]"><Home className="h-5 w-5" />العودة إلى الموقع</Link>
           </div>
         </aside>
         <section className="min-w-0 p-4 sm:p-7 lg:p-10">
@@ -221,6 +224,7 @@ export function AdminShell({ active, eyebrow = "مركز التحكم", title, d
                 {canManageAmbassadors && (
                   <Link
                     href="/admin/ambassadors"
+                    prefetch={false}
                     aria-current={active === "ambassadors" ? "page" : undefined}
                     className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-black transition ${active === "ambassadors" ? "bg-[#111827] text-white dark:bg-[#B89A5A] dark:text-[#111827]" : "text-slate-600 hover:bg-[#F7F3EB] dark:text-slate-300 dark:hover:bg-slate-800"}`}
                   >
@@ -231,6 +235,7 @@ export function AdminShell({ active, eyebrow = "مركز التحكم", title, d
                 {canManageRewards && (
                   <Link
                     href="/admin/rewards"
+                    prefetch={false}
                     aria-current={active === "rewards" ? "page" : undefined}
                     className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-black transition ${active === "rewards" ? "bg-[#111827] text-white dark:bg-[#B89A5A] dark:text-[#111827]" : "text-slate-600 hover:bg-[#F7F3EB] dark:text-slate-300 dark:hover:bg-slate-800"}`}
                   >

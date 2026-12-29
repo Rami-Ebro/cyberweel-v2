@@ -1,3 +1,5 @@
+import { isEnglishAdminPermissionMessage } from "@/lib/admin-permission-message";
+
 const dashboardValueLabels: Record<string, string> = {
   ADMIN: "الإدارة",
   PARTNER: "شريك تنفيذ",
@@ -224,7 +226,7 @@ export function dashboardErrorMessage(value: unknown, fallback: string) {
   if (typeof value !== "string" || !value.trim()) return fallback;
   const normalized = value.trim();
   if (dashboardErrorLabels[normalized]) return dashboardErrorLabels[normalized];
-  return hasArabic.test(normalized) ? normalized : fallback;
+  return hasArabic.test(normalized) || isEnglishAdminPermissionMessage(normalized) ? normalized : fallback;
 }
 
 export function localizeDashboardDetails(value: unknown): unknown {

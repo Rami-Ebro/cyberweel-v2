@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { NextRequest, NextResponse } from "next/server";
 import { canAdmin } from "@/lib/admin-permissions";
@@ -71,7 +72,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       request,
       body,
       onBeforeGenerateToken: async (pathname, clientPayload) => {
-        if (!hasTrustedOrigin(request) || !(await canAdmin(request, "clients")) || !(await canAdmin(request, "files"))) throw new Error("غير مصرح");
+        if (!hasTrustedOrigin(request) || !(await canAdmin(request, "clients")) || !(await canAdmin(request, "files"))) throw new Error("ADMIN_UPLOAD_FORBIDDEN");
         const payload = parsePayload(clientPayload);
         const extension = payload?.originalName.split(".").pop()?.toLowerCase() ?? "";
         if (!payload || payload.clientId !== clientId || payload.size <= 0 || payload.size > MAX_FILE_SIZE || !ALLOWED_EXTENSIONS.has(extension)) {
@@ -140,6 +141,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     return NextResponse.json(response);
   } catch (error) {
     const message = error instanceof Error ? error.message : "تعذر رفع الملف";
-    return NextResponse.json({ error: message }, { status: message === "غير مصرح" ? 403 : 400 });
+    if (message === "ADMIN_UPLOAD_FORBIDDEN") return NextResponse.json(adminPermissionError(request, "forbidden"), { status: 403 });
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }

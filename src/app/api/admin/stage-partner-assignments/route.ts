@@ -1,8 +1,9 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { db } from "@/lib/db";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import {
   deleteStagePartnerAssignment,
   getStagePartnerAssignment,
@@ -54,7 +55,7 @@ function validProofUrl(value: string, assignmentId: string) {
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await requireAccess(request))) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!(await requireAccess(request))) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
   const projectId = request.nextUrl.searchParams.get("projectId")?.trim() || "";
   if (!projectId) return NextResponse.json({ error: "المشروع مطلوب" }, { status: 400 });
 
@@ -109,9 +110,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const access = await requireAccess(request);
-  if (!access) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!access) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const body = await request.json().catch(() => null);
   const action = typeof body?.action === "string" ? body.action : "upsert";

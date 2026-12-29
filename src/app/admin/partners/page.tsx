@@ -5,8 +5,8 @@ import { confirmDashboardAction } from "@/lib/dashboard-confirmation";
 import { PhoneInput } from "@/components/ui/phone-input";
 
 import Link from "next/link";
-import { FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { FormEvent, type ReactNode, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   ChevronDown,
@@ -16,7 +16,14 @@ import {
   Pencil,
   ShieldCheck,
 } from "lucide-react";
+import { ProjectExecutionPlan, StagePartnerAssignmentManager } from "@/components/admin/deferred-project-panels";
+import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 import { AdminShell } from "@/components/admin/admin-shell";
+import { useAdminShellAccess } from "@/components/admin/admin-shell-access";
+import { resolveAdminDashboardSection, type AdminDashboardSection } from "@/lib/admin-dashboard-section";
+import { reconcileRows } from "@/lib/project-card-batch";
+import { PROJECT_PAGE_SIZE, parseProjectPage, pageWithTouched } from "@/lib/project-pagination";
+import { parseProjectRevision, projectEditFields, projectEditChanges, rebaseProjectDraft, projectEditFieldLabels, type ProjectEditFields, type ProjectEditSnapshot } from "@/lib/project-edit-revision";
 import { DateText } from "@/components/ui/date-text";
 import { DateInput } from "@/components/ui/date-input";
 import { dashboardErrorMessage, dashboardLabel } from "@/lib/dashboard-labels";
@@ -67,6 +74,9 @@ type ProjectListItem = Omit<PartnerProject, "files" | "updates"> & {
   ambassador: { id: string; name: string; email: string } | null;
   partnerIds: string[];
   partners: ProjectPartner[];
+  stageFinancialSummary?: { totalAmount: number; paidAmount: number };
+  stagePartnerNames?: string[];
+  updatedAt?: string;
 };
 
 type Partner = {
@@ -142,8 +152,9 @@ type Admin = {
   permissions: string[];
 };
 
-type Section = "overview" | "partners" | "projects" | "account";
+type Section = AdminDashboardSection;
 type DecisionResult = { ok: boolean; message: string };
+type ProjectSaveResult = { ok: boolean; conflict?: boolean; project?: ProjectEditSnapshot };
 
 function partnerOperationalStatus(partner: Partner) {
   if (partner.status === "SUSPENDED" || !partner.user.isActive) return { label: "موقوف", className: "bg-rose-100 text-rose-800" };
@@ -182,6 +193,15 @@ function toList(value: FormDataEntryValue | null) {
 
 export default function AdminPartnersPage() {
   const router = useRouter();
+  const { lang } = useDashboardI18n();
+  const shellAccess = useAdminShellAccess();
+  const permissionKey = JSON.stringify([shellAccess.isOwner, ...shellAccess.permissions]);
+  const query = useSearchParams();
+  const requestedSection = query.get("section");
+  const requestedProjectPage = query.get("page");
+  const requestedProjectSearch = query.get("search");
+  const loadGeneration = useRef(0);
+  const loadAbort = useRef<AbortController | null>(null);
   const [section, setSection] = useState<Section>("overview");
   const [partners, setPartners] = useState<Partner[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
@@ -193,73 +213,129 @@ export default function AdminPartnersPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [projectPagination, setProjectPagination] = useState({page:1,pageCount:1,total:0,pageSize:PROJECT_PAGE_SIZE});
+  const [projectPaging, setProjectPaging] = useState(false);
+  const [projectLoadError, setProjectLoadError] = useState("");
+  const [touchedProjects, setTouchedProjects] = useState<Map<string,ProjectListItem>>(() => new Map());
+  const projectRows = useRef<ProjectListItem[]>([]);
+  const focusAfterPaging = useRef(false);
+  useEffect(() => { if (!projectPaging && focusAfterPaging.current) { focusAfterPaging.current=false; document.getElementById("project-card-heading")?.focus(); } }, [projectPaging]);
+  const markProjectTouched = useCallback((row:ProjectListItem) => setTouchedProjects(old => old.has(row.id) ? old : new Map(old).set(row.id,row)), []);
+  function navigateProjects(page:number, search:string) {
+    focusAfterPaging.current = true;
+    const url=new URL(window.location.href);
+    url.searchParams.set("section","projects");
+    url.searchParams.set("page",String(page));
+    if(search.trim())url.searchParams.set("search",search.trim().slice(0,200));else url.searchParams.delete("search");
+    // Pass external navigation state, not Next internal __NA/_N flags. The router
+    // copies its own state and updates useSearchParams for the new page/search.
+    window.history.pushState(null,"",url.pathname+url.search+url.hash);
+  }
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
 
   function selectSection(nextSection: Section) {
-    setSection(nextSection);
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
+      if (url.searchParams.get("section") === nextSection) return;
       url.searchParams.set("section", nextSection);
-      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      // Notify Next's URL observer, not just the native browser history.
+      window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
     }
   }
 
-  async function load() {
-    setLoading(true);
-    const dashboardPromise = fetch("/api/admin/partners", { cache: "no-store" });
-    const accountPromise = fetch("/api/admin/account", { cache: "no-store" });
-
+  async function load(background = false) {
+    const generation = ++loadGeneration.current;
+    loadAbort.current?.abort();
+    const controller = new AbortController();
+    loadAbort.current = controller;
+    const { signal } = controller;
+    const requested = new URLSearchParams(window.location.search).get("section");
+    // The server-authenticated parent layout already selected these navigation
+    // permissions. The API still independently re-authorizes every data request.
+    const next = resolveAdminDashboardSection(requested, section, shellAccess);
+    setSection(next);
+    if (next !== "projects") setTouchedProjects(new Map());
+    if (!background) setLoading(true);
+    if (next === "projects") { setProjectPaging(true); setProjectLoadError(""); }
+    const projectError = () => {
+      if (next !== "projects") return;
+      // Never present a previous page as the current requested page after a failure.
+      // Touched editors remain mounted and hidden, including unsaved drafts.
+      projectRows.current = [];
+      setProjects([]);
+      setProjectLoadError(lang === "ar" ? "تعذر تحميل صفحة المشاريع. أعد المحاولة." : "Unable to load the project page. Try again.");
+    };
     try {
-      const accountResponse = await accountPromise;
-      if (accountResponse.status === 401) {
-        router.replace("/login");
-        return;
-      }
-
-      const account = await accountResponse.json();
-      if (accountResponse.ok) {
+      if (next === "account") {
+        const accountResponse = await fetch("/api/admin/account", { cache: "no-store", signal });
+        if (generation !== loadGeneration.current) return;
+        if (accountResponse.status === 401) { router.replace("/login"); return; }
+        const account = await accountResponse.json();
+        if (generation !== loadGeneration.current) return;
+        if (!accountResponse.ok) { setMessage(account.error || "تعذر تحميل صلاحيات حساب الإدارة"); return; }
         setAdmin(account.admin);
-        const allowedSections = ["overview", "partners", "projects"].filter(
-          (key) => account.admin.isOwner || account.admin.permissions?.includes(key),
-        ) as Section[];
-        setSection((current) => {
-          const requested = typeof window === "undefined" ? null : (new URLSearchParams(window.location.search).get("section") as Section | null);
-          if (requested === "account" || (requested && allowedSections.includes(requested))) return requested;
-          if (current === "account" || allowedSections.includes(current)) return current;
-          return allowedSections[0] || "account";
-        });
-      } else {
-        setMessage(account.error || "تعذر تحميل صلاحيات حساب الإدارة");
-      }
-
-      const dashboardResponse = await dashboardPromise;
-      if (dashboardResponse.status === 401) {
-        router.replace("/login");
         return;
       }
-
-      const dashboard = await dashboardResponse.json();
-      if (!dashboardResponse.ok && dashboardResponse.status !== 403) {
-        setMessage(dashboard.error || "تعذر تحميل لوحة الإدارة");
-      } else {
-        setPartners(dashboard.partners || []);
-        setClients(dashboard.clients || []);
-        setProjects(dashboard.projects || []);
-        setApplications(dashboard.applications || []);
-        setReferrals(dashboard.referrals || []);
-        setStats(dashboard.stats || null);
+      const params = new URLSearchParams({ scope: next });
+      if (next === "projects") {
+        const search = new URLSearchParams(window.location.search);
+        params.set("view","summary"); params.set("page",String(parseProjectPage(search.get("page")) ?? 1)); params.set("search",(search.get("search") || "").slice(0,200));
       }
+      const response = await fetch(`/api/admin/partners?${params}`, { cache: "no-store", signal });
+      if (generation !== loadGeneration.current) return;
+      const dashboard = await response.json();
+      if (generation !== loadGeneration.current) return;
+      if (response.status === 401) { projectRows.current=[]; setProjects([]); setTouchedProjects(new Map()); router.replace("/login"); return; }
+      if (response.status === 403 || (response.ok && dashboard.access?.[next] !== true)) {
+        // A permission change can make the previously rendered layout stale.
+        // Clear scoped data, then obtain a fresh authenticated layout.
+        setPartners([]); setClients([]); projectRows.current = []; setProjects([]); setTouchedProjects(new Map()); setApplications([]); setReferrals([]); setStats(null);
+        setMessage(dashboard.error || "تعذر تحميل لوحة الإدارة");
+        router.refresh();
+        return;
+      }
+      if (!response.ok) { setMessage(dashboard.error || "تعذر تحميل لوحة الإدارة"); projectError(); return; }
+      if (next === "projects") {
+        const meta = dashboard.pagination;
+        if (!meta || !Number.isSafeInteger(meta.page) || !Number.isSafeInteger(meta.pageCount) || !Number.isSafeInteger(meta.total) ||
+            meta.page < 1 || meta.page > meta.pageCount || meta.total < 0 || meta.pageSize !== PROJECT_PAGE_SIZE ||
+            !Array.isArray(dashboard.projects) || dashboard.projects.length > PROJECT_PAGE_SIZE) {
+          projectError();
+          return;
+        }
+      }
+      setPartners(previous => reconcileRows(previous, dashboard.partners || []));
+      setClients(dashboard.clients || []);
+      const previousProjects = projectRows.current;
+      const nextProjects = reconcileRows(previousProjects, dashboard.projects || []);
+      projectRows.current = nextProjects;
+      if (next === "projects") {
+        setProjectPagination(dashboard.pagination);
+        setTouchedProjects(old => { let result=old; for(const row of nextProjects)if(old.has(row.id)&&old.get(row.id)!==row){if(result===old)result=new Map(old);result.set(row.id,row);}return result; });
+      } else setTouchedProjects(new Map());
+      setProjects(nextProjects);
+      setApplications(dashboard.applications || []);
+      setReferrals(dashboard.referrals || []);
+      setStats(dashboard.stats || null);
     } catch {
-      setMessage("تعذر الاتصال بخدمات لوحة الإدارة. أعد المحاولة.");
+      if (generation === loadGeneration.current) { setMessage("تعذر الاتصال بخدمات لوحة الإدارة. أعد المحاولة."); projectError(); }
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) { setLoading(false); setProjectPaging(false); }
     }
   }
+  useEffect(() => {
+    void Promise.resolve().then(() => load(section === "projects" && requestedSection === "projects"));
+    return () => { ++loadGeneration.current; loadAbort.current?.abort(); };
+    // The URL controls the section. Mutations may explicitly refresh this same section.
+  }, [requestedSection, permissionKey, requestedProjectPage, requestedProjectSearch]);
 
   useEffect(() => {
-    void Promise.resolve().then(() => load());
-  }, []);
+    if (section !== "projects") return;
+    const refresh = () => void load(true);
+    window.addEventListener("admin-projects-refresh", refresh);
+    return () => window.removeEventListener("admin-projects-refresh", refresh);
+  }, [section]);
 
   async function decideApplication(
     id: string,
@@ -384,48 +460,50 @@ export default function AdminPartnersPage() {
           ? `تم إنشاء مشروع العميل وإسناده إلى ${data.assignments.length} شريك بنجاح.`
           : "تم إنشاء مشروع العميل بنجاح دون إسناده إلى شريك.",
       );
-      await load();
+      const current = new URLSearchParams(window.location.search);
+      if ((parseProjectPage(current.get("page")) ?? 1) !== 1 || current.get("search")) navigateProjects(1,"");
+      else await load(true);
       selectSection("projects");
     }
     setUpdatingId(null);
   }
 
-  async function updateProject(event: FormEvent<HTMLFormElement>, projectId: string) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+  const savingProjects = useRef(new Set<string>());
+  async function updateProject(projectId: string, expectedUpdatedAt: string, changes: Record<string, unknown>): Promise<ProjectSaveResult> {
+    if (savingProjects.current.has(projectId)) return { ok: false };
+    savingProjects.current.add(projectId);
     setUpdatingId(projectId);
     setMessage("");
     try {
       const response = await fetch("/api/admin/partners", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entity: "project_update",
-          id: projectId,
-          projectId,
-          title: form.get("title"),
-          description: form.get("description"),
-          agreementDetails: form.get("agreementDetails"),
-          links: toList(form.get("links")),
-          notes: form.get("notes"),
-          partnerIds: form.getAll("partnerIds").map(String).filter(Boolean),
-          dueAt: form.get("dueAt") || null,
-        }),
+        body: JSON.stringify({ entity: "project_update", id: projectId, projectId, expectedUpdatedAt, ...changes }),
       });
       const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        setMessage(dashboardErrorMessage(data?.error, "تعذر تحديث المشروع"));
-        return;
+      if (response.status === 409 && data?.error === "EDIT_CONFLICT") {
+        // Do not refresh the page or retry with the new revision automatically.
+        return { ok: false, conflict: true };
+      }
+      if (!response.ok || !parseProjectRevision(data?.project?.updatedAt)) {
+        setMessage(data?.error === "INVALID_REVISION" ? (lang==="ar"?"يلزم تحميل نسخة المشروع الحالية قبل التعديل.":"Load the current project version before editing.") : dashboardErrorMessage(data?.error, "تعذر تحديث المشروع"));
+        return { ok: false };
       }
       setMessage("تم تحديث المشروع وإشعار العميل بنجاح.");
-      await load();
-      selectSection("projects");
+      void load(true);
+      return { ok: true, project: data.project };
     } catch {
       setMessage("تعذر الاتصال بالخادم. لم يُحفظ التعديل.");
+      return { ok: false };
     } finally {
-      setUpdatingId(null);
+      savingProjects.current.delete(projectId);
+      setUpdatingId(current => current === projectId ? null : current);
     }
   }
+
+  const updateProjectRef = useRef(updateProject);
+  useLayoutEffect(() => { updateProjectRef.current = updateProject; });
+  const onUpdateProject = useCallback((id: string, expectedUpdatedAt: string, changes: Record<string, unknown>) => updateProjectRef.current(id, expectedUpdatedAt, changes), []);
 
   async function saveAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -465,10 +543,10 @@ export default function AdminPartnersPage() {
   );
   const decidedApplications = useMemo(() => applications.filter((application) => application.status !== "PENDING"), [applications]);
 
-  const canSeeReferrals = admin?.isOwner || admin?.permissions.includes("referrals");
+  const canSeeReferrals = shellAccess.isOwner || shellAccess.permissions.includes("referrals");
 
   const shellTitle = section === "overview"
-    ? `مرحبًا ${admin?.name || "بك"}`
+    ? `مرحبًا ${admin?.name || shellAccess.name || "بك"}`
     : section === "projects"
       ? "إدارة المشاريع"
       : section === "partners"
@@ -564,7 +642,7 @@ export default function AdminPartnersPage() {
                 <div className="flex items-center justify-between gap-4">
                   <h2 className="text-xl font-black">أحدث الإحالات</h2>
                   {canSeeReferrals && (
-                    <Link href="/admin/referrals" className="font-black text-[#9A7D43]">
+                    <Link prefetch={false} href="/admin/referrals" className="font-black text-[#9A7D43]">
                       فتح إدارة الإحالات
                     </Link>
                   )}
@@ -653,7 +731,7 @@ export default function AdminPartnersPage() {
                             <DateText value={application.decidedAt} fallback="" />
                           </p>
                           {partners.find((partner) => partner.applicationId === application.id) && (
-                            <Link href={`/admin/partners/${partners.find((partner) => partner.applicationId === application.id)!.id}`} className="inline-flex items-center gap-2 rounded-lg border border-[#111827] bg-white px-3 py-2 text-xs font-black">
+                            <Link prefetch={false} href={`/admin/partners/${partners.find((partner) => partner.applicationId === application.id)!.id}`} className="inline-flex items-center gap-2 rounded-lg border border-[#111827] bg-white px-3 py-2 text-xs font-black">
                               فتح ملف الشريك <ArrowLeft className="h-4 w-4" />
                             </Link>
                           )}
@@ -692,7 +770,7 @@ export default function AdminPartnersPage() {
                           return (
                             <tr key={partner.id} className="border-t border-[#E6E0D4] transition hover:bg-[#FCFAF6]">
                               <td className="px-5 py-4">
-                                <Link href={`/admin/partners/${partner.id}`} className="inline-flex items-center gap-2 font-black text-[#8A6E38] hover:underline">
+                                <Link prefetch={false} href={`/admin/partners/${partner.id}`} className="inline-flex items-center gap-2 font-black text-[#8A6E38] hover:underline">
                                   {partner.user.name || "دون اسم"}<ArrowLeft className="h-4 w-4" />
                                 </Link>
                               </td>
@@ -823,129 +901,37 @@ export default function AdminPartnersPage() {
               <section className="rounded-2xl border border-[#D8D2C4] bg-white p-6 shadow-sm">
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <h2 className="text-2xl font-black">جميع مشاريع العملاء</h2>
+                    <h2 id="project-card-heading" tabIndex={-1} className="text-2xl font-black">جميع مشاريع العملاء</h2>
                     <p className="mt-1 text-sm text-slate-500">
                       تشمل المشاريع المسندة لشريك والمشاريع التي لم تُسند بعد.
                     </p>
                   </div>
                   <span className="rounded-xl bg-[#F7F3EB] px-4 py-2 font-bold">
-                    {projects.length} مشروع
+                    {!projectLoadError && !projectPaging ? `${projectPagination.total} مشروع` : "—"}
                   </span>
                 </div>
-                <div className="mt-6 grid gap-4">
-                  {projects.length ? (
-                    projects.map((project) => (
-                      <article key={project.id} data-project-card-id={project.id} className="rounded-2xl border border-[#D8D2C4] p-5">
-                        <div className="flex flex-col justify-between gap-4 lg:flex-row">
-                          <div>
-                            <h3 data-no-dashboard-translate className="text-lg font-black">{project.title}</h3>
-                            <p className="mt-1 text-sm text-slate-500">
-                              العميل: {project.clientName} · {project.clientEmail}
-                            </p>
-                            <p className="mt-1 text-sm text-slate-500">
-                              السفير: {project.ambassador ? <>{project.ambassador.name} · {project.ambassador.email}</> : "غير مرتبط بسفير"}
-                            </p>
-                            <p data-project-partner-summary className="mt-1 text-sm text-slate-500">
-                              {project.partners.length
-                                ? <>الشركاء: {project.partners.map((partner) => partner.name).join("، ")}</>
-                                : "الشركاء: غير مسند"}
-                            </p>
-                            {project.description && <p className="mt-3">{project.description}</p>}
-                            <details data-project-edit className="mt-4 rounded-xl border border-[#D8D2C4] bg-[#F7F3EB] open:p-4">
-                              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-4 py-2 text-sm font-black text-[#9A7D43]">
-                                <Pencil className="h-4 w-4" />
-                                تعديل المشروع هنا
-                              </summary>
-                              <form onSubmit={(event) => updateProject(event, project.id)} className="mt-4 grid gap-4 md:grid-cols-2">
-                                <Field label="العميل">
-                                  <input value={`${project.clientName} — ${project.clientEmail}`} disabled className="field bg-slate-100" />
-                                </Field>
-                                <PartnerMultiSelect partners={partners} selectedIds={project.partnerIds} lockSelected />
-                                <Field label="اسم المشروع">
-                                  <input name="title" required defaultValue={project.title} className="field" />
-                                </Field>
-                                <Field label="الحالة">
-                                  <select name="projectStatus" defaultValue={project.clientStatus} disabled className="field">
-                                    <option value="PLANNING">التخطيط</option>
-                                    <option value="IN_PROGRESS">قيد التنفيذ</option>
-                                    <option value="REVIEW">قيد المراجعة</option>
-                                    <option value="COMPLETED">مكتمل</option>
-                                    <option value="ON_HOLD">متوقف مؤقتًا</option>
-                                    <option value="CANCELLED">ملغى</option>
-                                  </select>
-                                </Field>
-                                <Field label="نسبة التقدم">
-                                  <input name="progress" type="number" min="0" max="100" readOnly defaultValue={project.progress} className="field" />
-                                </Field>
-                                <Field label="موعد التسليم">
-                                  <DateInput name="dueAt" defaultValue={project.dueAt?.slice(0, 10) || ""} className="field" />
-                                </Field>
-                                <Field label="العملة">
-                                  <select name="currency" defaultValue={project.projectCurrency || "USD"} disabled className="field">
-                                    {["USD", "EUR", "SYP", "TRY"].map((currency) => <option key={currency}>{currency}</option>)}
-                                  </select>
-                                </Field>
-                                <Field label="الوصف" wide>
-                                  <textarea name="description" rows={3} defaultValue={project.description || ""} className="field" />
-                                </Field>
-                                <Field label="تفاصيل الاتفاق ونطاق العمل" wide>
-                                  <textarea name="agreementDetails" rows={4} defaultValue={project.agreementDetails || ""} className="field" />
-                                </Field>
-                                <Field label="الخطة المالية" wide>
-                                  <textarea name="financialPlan" readOnly rows={3} defaultValue={project.financialPlan || ""} className="field" />
-                                </Field>
-                                <Field label="مراحل المشروع" wide>
-                                  <textarea name="stages" readOnly rows={4} defaultValue={project.stages || ""} className="field" />
-                                </Field>
-                                <Field label="روابط المشروع — رابط في كل سطر" wide>
-                                  <textarea name="links" rows={3} dir="ltr" defaultValue={project.links.join("\n")} className="field text-left" />
-                                </Field>
-                                <Field label="ملاحظات داخلية — لا تظهر للعميل" wide>
-                                  <textarea name="notes" rows={3} defaultValue={project.notes || ""} className="field" />
-                                </Field>
-                                <p className="text-sm text-slate-500 md:col-span-2">تُدار الحالة ونسبة الإنجاز والمراحل والمبالغ من خطة التنفيذ. عملة المشروع مقفلة بعد الإنشاء.</p>
-                                <button disabled={updatingId === project.id} className="rounded-xl bg-[#111827] px-5 py-3 font-black text-white disabled:opacity-50 md:col-span-2">
-                                  {updatingId === project.id ? "جارٍ الحفظ..." : "حفظ تعديلات المشروع"}
-                                </button>
-                              </form>
-                            </details>
-                          </div>
-                          <div className="grid min-w-64 grid-cols-2 gap-2 text-sm">
-                            <ProjectFact label="الحالة" value={dashboardLabel(project.status, "حالة غير معروفة")} />
-                            <ProjectFact label="التقدم" value={`${project.progress}%`} />
-                            <ProjectFact
-                              label="المستحق"
-                              value={
-                                project.partners.length > 1
-                                  ? "حسب كل شريك"
-                                  : project.feeAmount
-                                  ? `${project.feeAmount} ${project.feeCurrency}`
-                                  : "غير محدد"
-                              }
-                            />
-                            <ProjectFact label="الدفع" value={project.partners.length > 1 ? "حسب كل شريك" : paymentLabel[project.paymentStatus]} />
-                            <ProjectFact
-                              label="التسليم"
-                              value={<DateText value={project.dueAt} fallback="غير محدد" />}
-                            />
-                            <ProjectFact
-                              label="السفير"
-                              value={project.ambassador ? project.ambassador.name : "غير مرتبط"}
-                            />
-                            <ProjectFact
-                              label="الشركاء"
-                              value={project.partners.length ? `${project.partners.length} شريك` : "غير مسند"}
-                            />
-                          </div>
-                        </div>
-                      </article>
-                    ))
-                  ) : (
-                    <p className="rounded-xl bg-[#F7F3EB] p-5 text-slate-500">
-                      لا توجد مشاريع عملاء بعد.
-                    </p>
-                  )}
+                <form data-no-dashboard-translate className="mt-4 flex flex-wrap items-end gap-2" onSubmit={event=>{event.preventDefault();navigateProjects(1,String(new FormData(event.currentTarget).get("search")||""));}}>
+                  <label className="grid gap-1 grow text-sm font-bold">{lang==="ar"?"بحث في جميع المشاريع":"Search all projects"}<input key={requestedProjectSearch||""} name="search" maxLength={200} defaultValue={requestedProjectSearch||""} className="field" /></label>
+                  <button type="submit" disabled={projectPaging} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-black">{lang==="ar"?"بحث":"Search"}</button>
+                  <button type="button" disabled={projectPaging} onClick={()=>navigateProjects(1,"")} className="rounded-xl border border-[#D8D2C4] px-4 py-3 font-black">{lang==="ar"?"مسح":"Clear"}</button>
+                </form>
+                <div id="project-card-list" aria-busy={projectPaging} className="mt-6 grid gap-4">
+                  {pageWithTouched(projects,touchedProjects).map(({row:project,visible}) => (
+                    <MemoProjectCard key={project.id} project={project} visible={visible && !projectPaging && !projectLoadError} markTouched={markProjectTouched} partners={partners} lang={lang} busy={updatingId === project.id} updateProject={onUpdateProject} />
+                  ))}
+                  {projectPaging && <p role="status" data-no-dashboard-translate>{lang==="ar"?"جارٍ تحميل المشاريع…":"Loading projects…"}</p>}
+                  {projectLoadError && <div role="alert" data-no-dashboard-translate className="rounded-xl bg-rose-50 p-4 text-rose-800"><p>{projectLoadError}</p><button type="button" onClick={()=>void load(true)} className="mt-2 font-bold underline">{lang==="ar"?"أعد المحاولة":"Retry"}</button></div>}
+                  {!projectPaging && !projectLoadError && !projects.length && <p className="rounded-xl bg-[#F7F3EB] p-5 text-slate-500">{lang==="ar"?"لا توجد مشاريع مطابقة.":"No matching projects."}</p>}
                 </div>
+                {!projectLoadError && <nav aria-label={lang==="ar"?"صفحات المشاريع":"Project pages"} className="mt-6 flex flex-wrap justify-center gap-2" data-no-dashboard-translate>
+                  <button type="button" disabled={projectPaging||projectPagination.page<=1} onClick={()=>navigateProjects(projectPagination.page-1,requestedProjectSearch||"")} className="rounded-xl border border-[#D8D2C4] px-4 py-2 disabled:opacity-40">{lang==="ar"?"السابق":"Previous"}</button>
+                  <form key={projectPagination.page} onSubmit={event=>{event.preventDefault();const page=Number(new FormData(event.currentTarget).get("page"));if(Number.isSafeInteger(page)&&page>=1&&page<=projectPagination.pageCount)navigateProjects(page,requestedProjectSearch||"");}} className="flex items-center gap-2">
+                    <label>{lang==="ar"?"صفحة":"Page"} <input name="page" type="number" min={1} max={projectPagination.pageCount} required defaultValue={projectPagination.page} className="w-20 rounded-xl border border-[#D8D2C4] p-2" /></label>
+                    <button type="submit" disabled={projectPaging} className="rounded-xl border border-[#D8D2C4] px-4 py-2">{lang==="ar"?"انتقل":"Go"}</button>
+                  </form>
+                  <button type="button" disabled={projectPaging||projectPagination.page>=projectPagination.pageCount} onClick={()=>navigateProjects(projectPagination.page+1,requestedProjectSearch||"")} className="rounded-xl border border-[#D8D2C4] px-4 py-2 disabled:opacity-40">{lang==="ar"?"التالي":"Next"}</button>
+                  <p role="status" className="w-full text-center text-sm text-slate-500">{projectPagination.page} / {projectPagination.pageCount} · {projectPagination.total} {lang==="ar"?"مشروع":"projects"}{projectPaging ? (lang==="ar"?" · جارٍ التحميل":" · Loading"):""}</p>
+                </nav>}
               </section>
             </div>
           )}
@@ -1157,6 +1143,266 @@ function ApplicationCard({
   );
 }
 
+type ProjectDetails = ProjectEditSnapshot & Pick<ProjectListItem, "financialPlan" | "stages" | "partnerIds">;
+type ProjectEditor = { expectedUpdatedAt: string; original: ProjectEditFields; draft: ProjectEditFields };
+const MemoProjectCard = memo(function ProjectCard({project, visible, markTouched, partners, lang, busy, updateProject}: {
+  project: ProjectListItem; visible:boolean; markTouched:(row:ProjectListItem)=>void; partners: Partner[]; lang: "ar" | "en"; busy: boolean; updateProject: (id: string, expectedUpdatedAt: string, changes: Record<string, unknown>) => Promise<ProjectSaveResult>;
+}) {
+  const [editOpened, setEditOpened] = useState(false);
+  const [details, setDetails] = useState<ProjectDetails | null>(null);
+  const [editor, setEditor] = useState<ProjectEditor | null>(null);
+  const [editConflict, setEditConflict] = useState(false);
+  const conflictRef = useRef(false);
+  const [reviewReady, setReviewReady] = useState(false);
+  const [partnerAdds, setPartnerAdds] = useState<string[]>([]);
+  const pendingPartnerAdds = useRef<string[]>([]);
+  const [oldConflicts, setOldConflicts] = useState<Partial<ProjectEditFields>>({});
+  const [localBusy, setLocalBusy] = useState(false);
+  const submitting = useRef(false);
+  const detailRef = useRef<ProjectDetails | null>(null);
+  const pending = useRef<Promise<void> | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const [detailError, setDetailError] = useState(false);
+  useEffect(() => () => { controller.current?.abort(); }, []);
+  const revision = useRef(0);
+  const cachedRevision = useRef(-1);
+  const loadDetails = useCallback((force = false): Promise<void> => {
+    if (pending.current) return pending.current;
+    if (detailRef.current && !force && cachedRevision.current === revision.current) return Promise.resolve();
+    const request = new AbortController();
+    controller.current = request;
+    setDetailError(false);
+    const result = (async () => {
+      // An updated summary can arrive while the detail request is in flight.
+      // Never commit that outdated payload; revalidate within the shared promise.
+      for (;;) {
+        const requestedRevision = revision.current;
+        const response = await fetch(`/api/admin/partners?scope=projects&view=detail&projectId=${encodeURIComponent(project.id)}`, {cache:"no-store",signal:request.signal});
+        if (request.signal.aborted) throw new Error("detail");
+        if (response.status === 401 || response.status === 403) { detailRef.current = null; setDetails(null); setEditor(null); setOldConflicts({}); window.dispatchEvent(new Event("admin-projects-refresh")); }
+        if (!response.ok) throw new Error("detail");
+        const payload = await response.json();
+        if (request.signal.aborted || payload.project?.id !== project.id || !parseProjectRevision(payload.project.updatedAt)) throw new Error("detail");
+        if (requestedRevision !== revision.current) continue;
+        detailRef.current = payload.project;
+        cachedRevision.current = requestedRevision;
+        setDetails(payload.project);
+        setEditor(current => {
+          // Refresh display details, but never promote a changed draft to a newer revision.
+          if (current && (conflictRef.current || pendingPartnerAdds.current.length || Object.keys(projectEditChanges(current.original, current.draft)).length)) return current;
+          const original = projectEditFields(payload.project);
+          return { expectedUpdatedAt: payload.project.updatedAt, original, draft: original };
+        });
+        return;
+      }
+    })().catch(error => { if (!request.signal.aborted) setDetailError(true); throw error; })
+      .finally(() => { if (pending.current===result) pending.current=null; });
+    pending.current = result;
+    return result;
+  }, [project.id]);
+  const lastRevision = useRef(project.updatedAt);
+  useLayoutEffect(() => {
+    if (lastRevision.current === project.updatedAt) return;
+    lastRevision.current = project.updatedAt;
+    revision.current += 1;
+    const active = pending.current;
+    if (active) {
+      // Covers a revision committed after the async loop's final check but
+      // before its promise settles, without duplicating in-flight requests.
+      void active.then(() => {
+        if (cachedRevision.current !== revision.current && !controller.current?.signal.aborted) return loadDetails(true);
+      }).catch(() => null);
+    } else if (detailRef.current) {
+      void loadDetails(true).catch(() => null);
+    }
+  }, [project.updatedAt, loadDetails]);
+  function changeField<K extends keyof ProjectEditFields>(key: K, value: ProjectEditFields[K]) {
+    setEditor(current => current ? { ...current, draft: { ...current.draft, [key]: value } } : current);
+  }
+  const detailChanged = Boolean(editor && details?.updatedAt !== editor.expectedUpdatedAt);
+  const summaryAhead = Boolean(editor && project.updatedAt && Date.parse(project.updatedAt) > Date.parse(editor.expectedUpdatedAt));
+  const stale = detailChanged || summaryAhead;
+  const reviewable = Boolean(editor && details && (detailChanged || reviewReady) && (!summaryAhead || Date.parse(details.updatedAt) >= Date.parse(project.updatedAt!)));
+  function changePartnerAdd(id:string,checked:boolean) {
+    const next=checked ? [...new Set([...pendingPartnerAdds.current,id])] : pendingPartnerAdds.current.filter(value=>value!==id);
+    pendingPartnerAdds.current=next;
+    setPartnerAdds(next);
+  }
+  async function fetchLatestForReview() {
+    try { await loadDetails(true); setReviewReady(true); } catch { setReviewReady(false); }
+  }
+  async function submitEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editor || stale || editConflict || submitting.current) return;
+    const changes: Record<string, unknown> = projectEditChanges(editor.original, editor.draft);
+    const additions = partnerAdds.filter(id=>id && !details?.partnerIds.includes(id));
+    if (additions.length) changes.partnerIds = additions;
+    if (!Object.keys(changes).length) return;
+    submitting.current = true;
+    setLocalBusy(true);
+    try {
+      const result = await updateProject(project.id, editor.expectedUpdatedAt, changes);
+      if (result.conflict) {
+        conflictRef.current=true;
+        setEditConflict(true);
+        setReviewReady(false);
+        revision.current += 1;
+        void fetchLatestForReview();
+      }
+      if (result.ok && result.project) {
+        const saved = result.project;
+        const original = projectEditFields(saved);
+        setEditor({ expectedUpdatedAt: saved.updatedAt, original, draft: original });
+        setEditConflict(false);
+        conflictRef.current=false;
+        setReviewReady(false);
+        pendingPartnerAdds.current=[];
+        setPartnerAdds([]);
+        // Hold the exact saved revision until the fresh detail response arrives.
+        setDetails(current => current ? { ...current, ...saved } : current);
+      }
+    } finally {
+      submitting.current = false;
+      setLocalBusy(false);
+    }
+  }
+  function reviewLatest() {
+    if (!editor || !details || !reviewable || submitting.current) return;
+    const original = projectEditFields(details);
+    const { merged, conflicts } = rebaseProjectDraft(editor.original, editor.draft, original);
+    // Conflicting text stays available below; only non-overlapping edits carry forward.
+    setOldConflicts(current => ({ ...current, ...conflicts }));
+    setEditor({ expectedUpdatedAt: details.updatedAt, original, draft: merged });
+    const additions = pendingPartnerAdds.current.filter(id=>!details.partnerIds.includes(id));
+    pendingPartnerAdds.current=additions;
+    setPartnerAdds(additions);
+    conflictRef.current=false;
+    setReviewReady(false);
+    setEditConflict(false);
+  }
+  return (
+<article hidden={!visible} id={`project-card-${project.id}`} tabIndex={-1} data-project-card-id={project.id} className="rounded-2xl border border-[#D8D2C4] p-5">
+                        <div className="flex flex-col justify-between gap-4 lg:flex-row">
+                          <div>
+                            <h3 data-no-dashboard-translate className="text-lg font-black">{project.title}</h3>
+                            <p className="mt-1 text-sm text-slate-500">
+                              العميل: {project.clientName} · {project.clientEmail}
+                            </p>
+                            <p className="mt-1 text-sm text-slate-500">
+                              السفير: {project.ambassador ? <>{project.ambassador.name} · {project.ambassador.email}</> : "غير مرتبط بسفير"}
+                            </p>
+                            <p data-project-partner-summary className="mt-1 text-sm text-slate-500">
+                              {(project.stagePartnerNames?.length || project.partners.length)
+                                ? <>الشركاء: {(project.stagePartnerNames?.length ? project.stagePartnerNames : project.partners.map((partner) => partner.name)).join("، ")}</>
+                                : "الشركاء: غير مسند"}
+                            </p>
+                            {project.description && <p className="mt-3">{project.description}</p>}
+                            <details data-project-edit onToggle={(event) => {
+                              if (event.currentTarget.open) { markTouched(project); setEditOpened(true); void loadDetails().catch(() => null); }
+                            }} className="mt-4 rounded-xl border border-[#D8D2C4] bg-[#F7F3EB] open:p-4">
+                              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-4 py-2 text-sm font-black text-[#9A7D43]">
+                                <Pencil className="h-4 w-4" />
+                                تعديل المشروع هنا
+                              </summary>
+                              {editOpened && !details && <div className="mt-4" role="status" data-no-dashboard-translate>
+                                {detailError ? <button type="button" onClick={() => void loadDetails().catch(() => null)}>{lang === "ar" ? "تعذر تحميل التفاصيل. أعد المحاولة" : "Unable to load details. Retry"}</button> : lang === "ar" ? "جارٍ تحميل التفاصيل…" : "Loading details…"}
+                              </div>}
+                              {editOpened && details && editor && <form onSubmit={submitEdit} inert={localBusy || busy} aria-busy={localBusy || busy} className="mt-4 grid gap-4 md:grid-cols-2">
+                                {(stale || editConflict) && <div role="alert" data-project-edit-conflict data-no-dashboard-translate className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900 md:col-span-2">
+                                  <p>{lang==="ar"?"عُدِّل المشروع من جهة أخرى. لم تُحفظ مسودتك، ولا تزال حقولها محفوظة. راجع أحدث البيانات قبل المتابعة.":"This project was changed elsewhere. Your draft was not saved and remains intact. Review the latest data before continuing."}</p>
+                                  <button type="button" disabled={localBusy} className="mt-2 font-bold underline" onClick={()=>void fetchLatestForReview()}>{lang==="ar"?"جلب أحدث البيانات":"Fetch latest data"}</button>
+                                  {reviewable && <button type="button" data-project-rebase disabled={localBusy} onClick={reviewLatest} className="ms-4 mt-2 font-bold underline">{lang==="ar"?"مراجعة النسخة الجديدة والإبقاء على التغييرات غير المتعارضة":"Review latest version and keep non-conflicting edits"}</button>}
+                                  {detailChanged && <details className="mt-2"><summary>{lang==="ar"?"التغييرات الحالية على الخادم":"Current changes on the server"}</summary>
+                                    <dl>{Object.entries(projectEditChanges(editor.original, projectEditFields(details))).map(([key,value])=><div key={key}><dt className="font-bold">{projectEditFieldLabels[key as keyof ProjectEditFields][lang]}</dt><dd className="whitespace-pre-wrap">{Array.isArray(value)?value.join("\n"):value??"—"}</dd></div>)}</dl>
+                                  </details>}
+                                  {detailError && <p>{lang==="ar"?"تعذر جلب البيانات الحالية. أعد المحاولة.":"Unable to fetch current data. Retry."}</p>}
+                                </div>}
+                                {!!Object.keys(oldConflicts).length && <details open data-project-conflict-copy data-no-dashboard-translate className="rounded-xl border border-amber-300 bg-amber-50 p-4 md:col-span-2">
+                                  <summary className="font-bold">{lang==="ar"?"نسخة من تعديلاتك المتعارضة (لم تُطبّق)":"Your conflicting edits (not applied)"}</summary>
+                                  <p>{lang==="ar"?"الحقول تعرض القيم الحالية. راجع هذه النسخة قبل كتابة تعديل جديد.":"The form shows current values. Review this copy before making a new edit."}</p>
+                                  <dl className="mt-2">{Object.entries(oldConflicts).map(([key,value])=><div key={key}><dt className="font-bold">{projectEditFieldLabels[key as keyof ProjectEditFields][lang]}</dt><dd className="whitespace-pre-wrap break-words">{Array.isArray(value)?value.join("\n"):value}</dd></div>)}</dl>
+                                </details>}
+                                <Field label="العميل">
+                                  <input value={`${project.clientName} — ${project.clientEmail}`} disabled className="field bg-slate-100" />
+                                </Field>
+                                <PartnerMultiSelect partners={partners} selectedIds={details.partnerIds} lockSelected addedIds={partnerAdds} onChecked={changePartnerAdd} />
+                                <Field label="اسم المشروع">
+                                  <input name="title" required value={editor.draft.title} onChange={event=>changeField("title",event.target.value)} className="field" />
+                                </Field>
+                                <Field label="الحالة">
+                                  <select name="projectStatus" defaultValue={project.clientStatus} disabled className="field">
+                                    <option value="PLANNING">التخطيط</option>
+                                    <option value="IN_PROGRESS">قيد التنفيذ</option>
+                                    <option value="REVIEW">قيد المراجعة</option>
+                                    <option value="COMPLETED">مكتمل</option>
+                                    <option value="ON_HOLD">متوقف مؤقتًا</option>
+                                    <option value="CANCELLED">ملغى</option>
+                                  </select>
+                                </Field>
+                                <Field label="نسبة التقدم">
+                                  <input name="progress" type="number" min="0" max="100" readOnly defaultValue={project.progress} className="field" />
+                                </Field>
+                                <Field label="موعد التسليم">
+                                  <DateInput name="dueAt" value={editor.draft.dueAt} onChange={event=>changeField("dueAt",event.target.value)} className="field" />
+                                </Field>
+                                <Field label="العملة">
+                                  <select name="currency" defaultValue={project.projectCurrency || "USD"} disabled className="field">
+                                    {["USD", "EUR", "SYP", "TRY"].map((currency) => <option key={currency}>{currency}</option>)}
+                                  </select>
+                                </Field>
+                                <Field label="الوصف" wide>
+                                  <textarea name="description" rows={3} value={editor.draft.description} onChange={event=>changeField("description",event.target.value)} className="field" />
+                                </Field>
+                                <Field label="تفاصيل الاتفاق ونطاق العمل" wide>
+                                  <textarea name="agreementDetails" rows={4} value={editor.draft.agreementDetails} onChange={event=>changeField("agreementDetails",event.target.value)} className="field" />
+                                </Field>
+                                <Field label="الخطة المالية" wide>
+                                  <textarea name="financialPlan" readOnly rows={3} value={details.financialPlan || ""} className="field" />
+                                </Field>
+                                <Field label="مراحل المشروع" wide>
+                                  <textarea name="stages" readOnly rows={4} value={details.stages || ""} className="field" />
+                                </Field>
+                                <Field label="روابط المشروع — رابط في كل سطر" wide>
+                                  <textarea name="links" rows={3} dir="ltr" value={editor.draft.links.join("\n")} onChange={event=>changeField("links",event.target.value.split(/\r?\n/))} className="field text-left" />
+                                </Field>
+                                <Field label="ملاحظات داخلية — لا تظهر للعميل" wide>
+                                  <textarea name="notes" rows={3} value={editor.draft.notes} onChange={event=>changeField("notes",event.target.value)} className="field" />
+                                </Field>
+                                <p className="text-sm text-slate-500 md:col-span-2">تُدار الحالة ونسبة الإنجاز والمراحل والمبالغ من خطة التنفيذ. عملة المشروع مقفلة بعد الإنشاء.</p>
+                                <button disabled={busy || localBusy || stale || editConflict} className="rounded-xl bg-[#111827] px-5 py-3 font-black text-white disabled:opacity-50 md:col-span-2">
+                                  {busy || localBusy ? "جارٍ الحفظ..." : "حفظ تعديلات المشروع"}
+                                </button>
+                              </form>}
+                            </details>
+                          </div>
+                          <div className="grid min-w-64 grid-cols-2 gap-2 text-sm">
+                            <ProjectFact label="الحالة" value={dashboardLabel(project.clientStatus, "حالة غير معروفة")} />
+                            <ProjectFact label="التقدم" value={`${project.progress}%`} />
+                            <ProjectFact
+                              label="مالي المشروع"
+                              value={project.stageFinancialSummary ? `${project.stageFinancialSummary.paidAmount.toLocaleString(lang === "en" ? "en-US" : "ar")} ${lang === "en" ? "of" : "من"} ${project.stageFinancialSummary.totalAmount.toLocaleString(lang === "en" ? "en-US" : "ar")} ${project.projectCurrency}` : lang === "en" ? "See execution plan" : "راجع خطة التنفيذ"}
+                            />
+                            <ProjectFact label="دفع العميل" value={project.stageFinancialSummary ? project.stageFinancialSummary.totalAmount <= 0 ? "لم تبدأ الفوترة" : project.stageFinancialSummary.paidAmount >= project.stageFinancialSummary.totalAmount ? "مدفوع بالكامل" : project.stageFinancialSummary.paidAmount > 0 ? "مدفوع جزئيًا" : "بانتظار الدفع" : lang === "en" ? "See execution plan" : "راجع خطة التنفيذ"} />
+                            <ProjectFact
+                              label="التسليم"
+                              value={<DateText value={project.dueAt} fallback="غير محدد" />}
+                            />
+                            <ProjectFact
+                              label="السفير"
+                              value={project.ambassador ? project.ambassador.name : "غير مرتبط"}
+                            />
+                            <ProjectFact
+                              label="الشركاء"
+                              value={(project.stagePartnerNames?.length || project.partners.length) ? `${project.stagePartnerNames?.length || project.partners.length} شريك` : "غير مسند"}
+                            />
+                          </div>
+                        </div>
+                        <ProjectExecutionPlan onOpen={()=>markTouched(project)} prepare={loadDetails} projectId={project.id} title={project.title} clientName={project.clientName} clientEmail={project.clientEmail} partners={project.stagePartnerNames?.length ? project.stagePartnerNames : project.partners.map((partner) => partner.name)} status={project.clientStatus} progress={project.progress} currency={project.projectCurrency} dueAt={project.dueAt} description={project.description} agreementDetails={details?.agreementDetails ?? null} financialPlan={details?.financialPlan ?? null} legacyStages={details?.stages ?? null} links={details?.links ?? []} notes={details?.notes ?? null} />
+                        <StagePartnerAssignmentManager onOpen={()=>markTouched(project)} projectId={project.id} />
+                      </article>
+  );
+});
+
 function Field({
   label,
   wide,
@@ -1178,10 +1424,14 @@ function PartnerMultiSelect({
   partners,
   selectedIds = [],
   lockSelected = false,
+  addedIds,
+  onChecked,
 }: {
   partners: Partner[];
   selectedIds?: string[];
   lockSelected?: boolean;
+  addedIds?: string[];
+  onChecked?: (id:string, checked:boolean)=>void;
 }) {
   const selected = new Set(selectedIds);
   const activePartners = partners.filter((partner) => partner.status === "ACTIVE");
@@ -1197,7 +1447,9 @@ function PartnerMultiSelect({
                 type="checkbox"
                 name="partnerIds"
                 value={partner.id}
-                defaultChecked={alreadyAssigned}
+                defaultChecked={addedIds === undefined ? alreadyAssigned : undefined}
+                checked={addedIds !== undefined ? alreadyAssigned || addedIds.includes(partner.id) : undefined}
+                onChange={onChecked ? event=>onChecked(partner.id,event.target.checked) : undefined}
                 disabled={lockSelected && alreadyAssigned}
                 className="h-4 w-4"
               />

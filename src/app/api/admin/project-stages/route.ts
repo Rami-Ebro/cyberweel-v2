@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { requireCommercialAgreement, commercialAgreementRequired } from "@/lib/commercial-agreement";
 import { NextRequest, NextResponse } from "next/server";
 import type { ProjectStagePaymentStatus, ProjectStageStatus } from "@prisma/client";
@@ -6,7 +7,7 @@ import { db } from "@/lib/db";
 import { mapStageInvoices, lockProject } from "@/lib/stage-invoice-link";
 import { syncStageReward } from "@/lib/ambassador-rewards";
 import { writeAdminAudit } from "@/lib/admin-audit";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 
 const stageStatuses = new Set<ProjectStageStatus>(["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "CANCELLED"]);
 
@@ -143,7 +144,7 @@ function closeBlockers(
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await requireProjectsAdmin(request))) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!(await requireProjectsAdmin(request))) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const projectId = request.nextUrl.searchParams.get("projectId")?.trim();
   const projects = await db.clientProject.findMany({
@@ -197,9 +198,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const access = await requireProjectsAdmin(request);
-  if (!access) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!access) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const body = await request.json().catch(() => null);
   const action = typeof body?.action === "string" ? body.action : "";

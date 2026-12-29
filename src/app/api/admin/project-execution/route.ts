@@ -1,10 +1,11 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import type { ClientProjectStatus } from "@prisma/client";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { lockProject, mapStageInvoices } from "@/lib/stage-invoice-link";
 import { db } from "@/lib/db";
 import { writeAdminAudit } from "@/lib/admin-audit";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 
 const editableProjectStatuses = new Set<ClientProjectStatus>([
   "PLANNING",
@@ -27,9 +28,9 @@ function executionProgress(stages: Array<{ status: string }>) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const access = await requireProjectsAdmin(request);
-  if (!access) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!access) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const body = await request.json().catch(() => null);
   const projectId = typeof body?.projectId === "string" ? body.projectId.trim() : "";

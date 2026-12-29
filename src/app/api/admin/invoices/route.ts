@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { requireCommercialAgreement, commercialAgreementRequired } from "@/lib/commercial-agreement";
 import { invoiceFinancialPayload } from "@/lib/refund-policy";
 import { NextRequest, NextResponse } from "next/server";
@@ -5,7 +6,7 @@ import type { ClientInvoiceStatus } from "@prisma/client";
 import { currentAdminAccess } from "@/lib/admin-permissions";
 import { writeAdminAudit } from "@/lib/admin-audit";
 import { db } from "@/lib/db";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import { clientAccessWhere } from "@/lib/user-identity";
 import { lockProject, mapStageInvoices } from "@/lib/stage-invoice-link";
 import { syncStageReward } from "@/lib/ambassador-rewards";
@@ -34,7 +35,7 @@ function safeText(value: unknown, max: number) {
 
 export async function GET(request: NextRequest) {
   if (!(await requireInvoicesAdmin(request))) {
-    return NextResponse.json({ error: "لا تملك صلاحية إدارة الفواتير" }, { status: 403 });
+    return NextResponse.json(adminPermissionError(request, "invoices", "FORBIDDEN"), { status: 403 });
   }
 
   const year = new Date().getUTCFullYear();
@@ -88,10 +89,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const access = await requireInvoicesAdmin(request);
   if (!access) {
-    return NextResponse.json({ error: "لا تملك صلاحية إدارة الفواتير" }, { status: 403 });
+    return NextResponse.json(adminPermissionError(request, "invoices", "FORBIDDEN"), { status: 403 });
   }
 
   const body = await request.json().catch(() => null);

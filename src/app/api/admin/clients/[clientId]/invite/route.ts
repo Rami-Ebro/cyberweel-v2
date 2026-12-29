@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import { canAdmin } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
@@ -7,7 +8,7 @@ import { clientAccessWhere } from "@/lib/user-identity";
 type RouteContext = { params: Promise<{ clientId: string }> };
 
 export async function POST(request: NextRequest, context: RouteContext) {
-  if (!(await canAdmin(request, "clients"))) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!(await canAdmin(request, "clients"))) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
   const { clientId } = await context.params;
   const client = await db.user.findFirst({ where: clientAccessWhere(clientId), select: { id: true, email: true, preferredLanguage: true } });
   if (!client) return NextResponse.json({ error: "العميل غير موجود" }, { status: 404 });

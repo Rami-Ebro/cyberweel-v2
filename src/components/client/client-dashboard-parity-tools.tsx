@@ -1,5 +1,9 @@
 "use client";
 
+import { fetchDashboardAuth } from "@/lib/dashboard-request";
+
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LogOut, Menu, Moon, Sun, X } from "lucide-react";
@@ -93,8 +97,7 @@ export function ClientDashboardParityTools() {
     };
 
     sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const observer = observeDashboardDom(sync, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, []);
 
@@ -146,7 +149,7 @@ export function ClientDashboardParityTools() {
   async function logout() {
     setLoggingOut(true);
     try {
-      await fetch("/api/partner/logout", { method: "POST" });
+      await fetchDashboardAuth("/api/partner/logout", { method: "POST" });
     } finally {
       router.replace("/login");
       router.refresh();

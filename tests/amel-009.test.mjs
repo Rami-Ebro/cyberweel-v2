@@ -1,3 +1,4 @@
+import * as permissionMessages from "../src/lib/admin-permission-message.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -9,16 +10,19 @@ import { NextRequest, NextResponse } from "next/server.js";
 const source = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const page = source("src/app/admin/referrals/page.tsx");
 const routeSource = source("src/app/api/admin/referrals/route.ts");
-const baseDraft = { id: "qa-referral", status: "INTERESTED", adminDecision: "PENDING_REVIEW", adminNotes: "  QA only  ", commissionType: null, commissionAmount: null, commissionRate: null, commissionCurrency: "USD", commissionStatus: "VERIFYING" };
+const revision = new Date("2026-12-25T00:00:00.000Z");
+const baseDraft = { id: "qa-referral", expectedUpdatedAt: revision.toISOString(), status: "INTERESTED", adminDecision: "PENDING_REVIEW", adminNotes: "  QA only  ", commissionType: null, commissionAmount: null, commissionRate: null, commissionCurrency: "USD", commissionStatus: "VERIFYING" };
 
 function fixture() {
-  let row = { ...baseDraft, status: "NEW", adminDecision: null, convertedClientId: null, convertedClient: null, clientProject: null, source: "AI_CHAT", partnerId: null, adminNotes: null };
+  let row = { ...baseDraft, updatedAt: revision, status: "NEW", adminDecision: null, convertedClientId: null, convertedClient: null, clientProject: null, source: "AI_CHAT", partnerId: null, adminNotes: null };
   let writes = 0;
   const db = {
     partnerReferral: {
       findUnique: async () => row,
       update: async ({ where, data }) => {
         assert.equal(where.id, "qa-referral");
+        assert.equal(where.updatedAt.toISOString(), row.updatedAt.toISOString());
+        assert.ok(data.updatedAt.getTime() > row.updatedAt.getTime());
         assert.equal(Object.hasOwn(data, "convertedClientId"), false);
         writes++;
         row = { ...row, ...data };
@@ -33,6 +37,7 @@ function fixture() {
   runInNewContext(ts.transpileModule(routeSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
     module: mod, exports: mod.exports, console,
     require(name) {
+      if (name === "@/lib/admin-permission-message") return permissionMessages;
       if (name === "@prisma/client") return { Prisma };
       if (name === "@/lib/stage-invoice-link") return { lockProject: async () => assert.fail("No project exists in this fixture") };
       if (name === "next/server") return { NextRequest, NextResponse };
@@ -80,10 +85,11 @@ test("Commission remains financially gated even when referral is accepted", asyn
 
 test("UI save is always visible and independent of conversion eligibility", () => {
   const footer = page.split("<footer")[1].split("</footer>")[0];
-  assert.match(footer, /disabled=\{!hasUnsavedChanges \|\| editingLocked\}/);
+  assert.match(footer, /disabled=\{!hasUnsavedChanges \|\| editingLocked \|\| revisionConflict\}/);
   assert.doesNotMatch(footer, /canConvert/);
   assert.match(footer, /تعديلات غير محفوظة/);
-  assert.match(page, /if \(await onSave\(referral, draft\)\) setDraftOverride\(null\)/);
+  assert.match(page, /const result = await onSave\(referral, edits\)/);
+  assert.match(page, /if \(result === "saved"\) setDraftOverride\(null\)/);
   assert.match(page, /window.addEventListener\("beforeunload", warn\)/);
   assert.match(page, /if \(!canChangeFilters\(\)\) return/);
 });
@@ -94,7 +100,7 @@ test("Conversion needs the persisted approved status and a separate explicit cli
   const conversion = page.split("async function convertToClient()")[1].split("if (collapsed)")[0];
   assert.doesNotMatch(conversion, /method: "PATCH"/);
   assert.match(conversion, /conversionInFlight.current/);
-  assert.match(conversion, /referralId: referral.id, sendInvite/);
+  assert.match(conversion, /referralId: referral.id, expectedUpdatedAt: referral.updatedAt, sendInvite/);
   assert.doesNotMatch(conversion, /sendInvite: true/);
   assert.match(page, /onSubmit=\{\(event\) => event.preventDefault\(\)\}/);
   assert.match(page, /type="button" onClick=\{\(\) => void convertToClient\(\)\}/);

@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { NextRequest, NextResponse } from "next/server";
 import type {
   AmbassadorRewardStatus,
@@ -7,7 +8,7 @@ import { currentAdminAccess } from "@/lib/admin-permissions";
 import { db } from "@/lib/db";
 import { DEFAULT_AMBASSADOR_REWARD_LEVELS, rewardRateForNewProject } from "@/lib/ambassador-rewards";
 import { writeAdminAudit } from "@/lib/admin-audit";
-import { hasTrustedOrigin, invalidOriginResponse } from "@/lib/request-security";
+import { hasTrustedOrigin } from "@/lib/request-security";
 import { lockProject, stageHasPaidInvoice } from "@/lib/stage-invoice-link";
 import { verifyPrivatePaymentProofBlob } from "@/lib/payment-proof-blob";
 import { rewardFinancialBalance, rewardFinancialPayload, parseRefundAmount } from "@/lib/refund-policy";
@@ -97,7 +98,7 @@ function rewardPayload(reward: RewardResult) {
 }
 
 export async function GET(request: NextRequest) {
-  if (!(await requireRewardsAdmin(request))) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!(await requireRewardsAdmin(request))) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const [rewards, configuredLevels, projects] = await Promise.all([
     db.ambassadorReward.findMany({ orderBy: { createdAt: "desc" }, include: rewardInclude }),
@@ -135,9 +136,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
   const access = await requireRewardsAdmin(request);
-  if (!access) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!access) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
   const body = await request.json().catch(() => null);
   const action = typeof body?.action === "string" ? body.action : "";
 

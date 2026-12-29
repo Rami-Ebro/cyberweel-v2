@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { Prisma } from "@prisma/client";
 import { rewardFinancialBalance, rewardFinancialPayload } from "@/lib/refund-policy";
 import { validatePhone, PHONE_ERROR_AR } from "@/lib/partner-contact";
@@ -11,7 +12,6 @@ import { DEFAULT_AMBASSADOR_REWARD_LEVELS, utcMonthRange } from "@/lib/ambassado
 import {
   consumeRateLimit,
   hasTrustedOrigin,
-  invalidOriginResponse,
   rateLimitResponse,
 } from "@/lib/request-security";
 import { NextRequest, NextResponse } from "next/server";
@@ -30,9 +30,7 @@ type PaymentProof = {
 type ReferralProjectSnapshot = {
   title: string;
   currency: string;
-  financialPlan: string | null;
   ambassadorRewardRate: { toString(): string } | null;
-  projectStages: Array<{ amount: { toString(): string } }>;
 };
 
 async function dashboardAmbassador(request: NextRequest) {
@@ -118,13 +116,13 @@ function serializeReferral<T extends {
 
 export async function GET(request: NextRequest) {
   const user = await dashboardAmbassador(request);
-  if (!user) return NextResponse.json({ error: "FORBIDDEN", redirectTo: "/login" }, { status: 401 });
+  if (!user) return NextResponse.json({ ...adminPermissionError(request, "action", "FORBIDDEN", true), redirectTo: "/login" }, { status: 401 });
   if (!user.isAdminPreview && !user.ambassador!.profileCompletedAt) {
     return NextResponse.json({ error: "PROFILE_REQUIRED", redirectTo: "/complete-profile?capability=AMBASSADOR" }, { status: 428 });
   }
 
   const month = utcMonthRange();
-  const [rawReferrals, rawRewards, configuredRewardLevels, successfulProjectsThisMonth] = await Promise.all([
+  const [rawReferrals, rawRewards, configuredRewardLevels] = await Promise.all([
     db.partnerReferral.findMany({
       where: { ambassadorId: user.ambassador!.id },
       orderBy: { createdAt: "desc" },
@@ -133,9 +131,7 @@ export async function GET(request: NextRequest) {
           select: {
             title: true,
             currency: true,
-            financialPlan: true,
             ambassadorRewardRate: true,
-            projectStages: { select: { amount: true } },
           },
         },
       },
@@ -152,27 +148,15 @@ export async function GET(request: NextRequest) {
       },
     }),
     db.ambassadorRewardLevel.findMany({ where: { isActive: true }, orderBy: { minSuccessfulReferrals: "asc" } }),
-    db.ambassadorReward.findMany({
-      where: {
-        ambassadorId: user.ambassador!.id,
-        status: { in: ["EARNED", "PAID"] },
-        earnedAt: { gte: month.start, lt: month.end },
-      },
-      select: { projectId: true },
-      distinct: ["projectId"],
-    }),
   ]);
-  const successfulThisMonth = successfulProjectsThisMonth.length;
-  const successfulReferralIds = new Set(
-    rawRewards
-      .filter((reward) =>
-        ["EARNED", "PAID"].includes(reward.status) &&
-        reward.earnedAt &&
-        reward.earnedAt >= month.start &&
-        reward.earnedAt < month.end,
-      )
-      .map((reward) => reward.referralId),
+  // The full authorized ledger is already loaded for exact currency balances.
+  // Reuse the same month's rows instead of a second distinct-project DB query.
+  const monthlySuccessfulRewards = rawRewards.filter(reward =>
+    ["EARNED", "PAID"].includes(reward.status) && reward.earnedAt &&
+    reward.earnedAt >= month.start && reward.earnedAt < month.end,
   );
+  const successfulThisMonth = new Set(monthlySuccessfulRewards.map(reward => reward.projectId)).size;
+  const successfulReferralIds = new Set(monthlySuccessfulRewards.map(reward => reward.referralId));
   const rewardLevels = configuredRewardLevels.length ? configuredRewardLevels : DEFAULT_AMBASSADOR_REWARD_LEVELS;
   const referrals = rawReferrals.map((rawReferral) => {
     const referral = serializeReferral(rawReferral);
@@ -305,10 +289,10 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  if (!hasTrustedOrigin(request)) return invalidOriginResponse();
+  if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });
 
   const user = await currentAmbassador(request);
-  if (!user) return NextResponse.json({ error: "الحساب غير متاح" }, { status: 401 });
+  if (!user) return NextResponse.json(adminPermissionError(request, "unavailableAccount", "UNAUTHORIZED"), { status: 401 });
   if (!user.ambassador!.profileCompletedAt) {
     return NextResponse.json({ error: "أكمل ملفك أولًا" }, { status: 428 });
   }

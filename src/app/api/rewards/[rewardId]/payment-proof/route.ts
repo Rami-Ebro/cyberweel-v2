@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { get } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
 import { currentAdminAccess } from "@/lib/admin-permissions";
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
   ]);
   const adminAllowed = Boolean(admin && (admin.isOwner || admin.permissions.includes("rewards")));
   const ambassadorAllowed = ambassador?.ambassador?.id === reward.ambassadorId;
-  if (!adminAllowed && !ambassadorAllowed) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!adminAllowed && !ambassadorAllowed) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   const proof = proofFromNotes(reward.adminNotes);
   if (!proof?.attachmentUrl) return NextResponse.json({ error: "لا يوجد مرفق لإثبات الدفع" }, { status: 404 });

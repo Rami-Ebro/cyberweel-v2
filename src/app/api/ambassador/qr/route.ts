@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import QRCode from "qrcode";
 import sharp from "sharp";
 import { NextRequest, NextResponse } from "next/server";
@@ -19,7 +20,7 @@ export async function GET(request: NextRequest) {
       })
     : sessionUser?.ambassador;
 
-  if (!ambassador) return NextResponse.json({ error: "FORBIDDEN" }, { status: 401 });
+  if (!ambassador) return NextResponse.json(adminPermissionError(request, "action", "FORBIDDEN", true), { status: 401 });
   if (!previewId && !ambassador.profileCompletedAt) {
     return NextResponse.json({ error: "PROFILE_REQUIRED" }, { status: 428 });
   }

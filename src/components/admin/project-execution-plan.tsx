@@ -2,7 +2,7 @@
 
 import { useDashboardI18n } from "@/components/dashboard-i18n-provider";
 
-import { FormEvent, type ReactNode, useMemo, useState } from "react";
+import { FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ClipboardList, Plus } from "lucide-react";
 import { DateInput } from "@/components/ui/date-input";
 import { DateText } from "@/components/ui/date-text";
@@ -37,6 +37,7 @@ type Stage = {
 };
 
 type Props = {
+  initialOpen?: boolean;
   projectId: string;
   title: string;
   clientName: string;
@@ -160,7 +161,8 @@ function planSyncError(stagesValue: string | null, financialPlan: string | null)
 
 export function ProjectExecutionPlan(props: Props) {
   const { lang } = useDashboardI18n();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(props.initialOpen));
+  const loadInFlight = useRef(false);
   const [stages, setStages] = useState<Stage[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -171,6 +173,8 @@ export function ProjectExecutionPlan(props: Props) {
   const [closeReadiness, setCloseReadiness] = useState<CloseReadiness>({ ready: false, blockers: [] });
 
   async function loadStages() {
+    if (loadInFlight.current) return;
+    loadInFlight.current = true;
     setLoading(true);
     setMessage("");
     try {
@@ -215,9 +219,15 @@ export function ProjectExecutionPlan(props: Props) {
     } catch {
       setMessage("تعذر الاتصال بخدمة مراحل التنفيذ");
     } finally {
+      loadInFlight.current = false;
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (props.initialOpen) void Promise.resolve().then(() => loadStages());
+    // The initial expansion is fixed for this mounted editor.
+  }, [props.initialOpen]);
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);

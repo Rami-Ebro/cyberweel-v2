@@ -1,5 +1,7 @@
 "use client";
 
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 
@@ -39,8 +41,7 @@ export function ClientProjectCreationRedirect() {
     };
 
     apply();
-    const observer = new MutationObserver(apply);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const observer = observeDashboardDom(apply, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, [router]);
 

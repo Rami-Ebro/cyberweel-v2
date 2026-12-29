@@ -1,5 +1,8 @@
 "use client";
 
+import { translateDashboardText } from "@/lib/dashboard-i18n";
+import { observeDashboardDom } from "@/lib/dashboard-dom-observer";
+
 import { useEffect } from "react";
 
 const HIDDEN_CLASS = "cyberweel-project-level-partner-field";
@@ -60,7 +63,8 @@ function hideProjectLevelPartnerFields(form: HTMLFormElement) {
   const details = form.closest("details");
   const description = details?.querySelector("summary p");
   if (description && isCreationForm(form)) {
-    description.textContent = "أدخل بيانات المشروع ومراحله مرة واحدة. إسناد شركاء التنفيذ يتم لاحقًا داخل كل مرحلة.";
+    const text = "أدخل بيانات المشروع ومراحله مرة واحدة. إسناد شركاء التنفيذ يتم لاحقًا داخل كل مرحلة.";
+    if (description.textContent !== text && description.textContent !== translateDashboardText(text, "en")) description.textContent = text;
   }
 
   if (!form.querySelector(`.${WORKFLOW_NOTE_CLASS}`)) {
@@ -233,8 +237,7 @@ export function ProjectWorkflowGuard() {
     };
     apply();
 
-    const observer = new MutationObserver(apply);
-    observer.observe(document.body, { childList: true, subtree: true });
+    const observer = observeDashboardDom(apply, { childList: true, subtree: true });
 
     const originalFetch = window.fetch.bind(window);
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {

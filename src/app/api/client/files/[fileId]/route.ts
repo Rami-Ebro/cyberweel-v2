@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { get } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
 import { canAdmin } from "@/lib/admin-permissions";
@@ -14,7 +15,7 @@ function downloadName(value: string) {
 
 export async function GET(request: NextRequest, context: RouteContext) {
   const session = await readPartnerSession(request.cookies.get(PARTNER_SESSION_COOKIE)?.value);
-  if (!session) return NextResponse.json({ error: "غير مصرح" }, { status: 401 });
+  if (!session) return NextResponse.json(adminPermissionError(request, "forbidden", "UNAUTHORIZED"), { status: 401 });
 
   const { fileId } = await context.params;
   const [user, file] = await Promise.all([
@@ -38,7 +39,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
   const isClientOwner = (user.role === "CLIENT" || user.clientEnabled) && file.project.clientId === user.id;
   const isAllowedAdmin = user.role === "ADMIN" && (await canAdmin(request, "files"));
-  if (!isClientOwner && !isAllowedAdmin) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+  if (!isClientOwner && !isAllowedAdmin) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
   if (file.storageProvider !== "VERCEL_BLOB") {
     return NextResponse.redirect(file.url);

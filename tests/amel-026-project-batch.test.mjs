@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {PROJECT_BATCH_SIZE,reconcileRows,preserveVisiblePrefix} from "../src/lib/project-card-batch.ts";
+const src=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
+test("15-card batches and stable row identity on identical refresh, retaining all shown rows after insert",()=>{
+ const old=Array.from({length:75},(_,i)=>({id:String(i),name:"old"}));
+ assert.equal(PROJECT_BATCH_SIZE,15);
+ assert.equal(reconcileRows(old,structuredClone(old)),old);
+ const next=reconcileRows(old,[{id:"new",name:"new"},...structuredClone(old)]);
+ assert.equal(next[1],old[0]);assert.equal(preserveVisiblePrefix(old,next,15),16);
+ const changed=reconcileRows(old,old.map((r,i)=>i===1?{...r,name:"new"}:r));assert.equal(changed[0],old[0]);assert.notEqual(changed[1],old[1]);
+});
+test("summary opt-in omits details and exact keyed detail rechecks projects access",()=>{
+ const api=src("src/app/api/admin/partners/route.ts"),page=src("src/app/admin/partners/page.tsx");
+ assert.match(api,/scope === "projects" && view === "summary"/);
+ assert.match(api,/if \(scope !== "projects" \|\| !canView\[3\]\)/);
+ assert.match(api,/orderBy: summary \? \[\{ createdAt: "desc" \}, \{ id: "desc" \}\]/);
+ assert.match(api,/where: \{ id: projectId \}/);
+ assert.match(api,/\.\.\.\(!summary \? \{ agreementDetails: true/);
+ assert.match(page,/pageWithTouched\(projects,touchedProjects\)/);assert.match(page,/projectPagination.total/);
+ assert.match(page,/const MemoProjectCard = memo/);
+ assert.match(page,/view=detail&projectId=\$\{encodeURIComponent\(project.id\)\}/);
+ assert.match(page,/controller.current\?\.abort\(\)/);
+ assert.match(page,/if \(pending.current\) return pending.current/);
+ assert.match(page,/const loadDetails = useCallback/);
+ assert.match(page,/requestedRevision !== revision.current\) continue/);
+ assert.match(page,/cachedRevision.current !== revision.current/);
+ assert.match(page,/editOpened && details && editor && <form/);
+ assert.match(src("src/components/admin/deferred-project-panels.tsx"),/await prepare\?\.\(\)/);
+});

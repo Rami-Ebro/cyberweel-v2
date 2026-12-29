@@ -76,7 +76,7 @@ test("legacy client self-account writer has origin and login-email reauthenticat
 });
 
 test("legacy admin self-account writer has origin and login-identity reauthentication guards", () => {
-  assert.ok(adminAccount.includes("if (!hasTrustedOrigin(request)) return invalidOriginResponse();"));
+  assert.ok(adminAccount.includes('if (!hasTrustedOrigin(request)) return NextResponse.json(adminPermissionError(request, "origin", "INVALID_ORIGIN"), { status: 403 });'));
   assert.ok(adminAccount.includes("const identityChanged = requestedEmail !== admin.email || requestedPhone !== admin.phone;"));
   assert.ok(adminAccount.includes("if (identityChanged || newPassword)"));
   assert.ok(adminAccount.includes("requireCurrentPasswordForSensitiveAccountChange"));

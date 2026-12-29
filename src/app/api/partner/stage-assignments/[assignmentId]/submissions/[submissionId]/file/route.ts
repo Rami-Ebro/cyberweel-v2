@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import { get } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
 import { currentAdminAccess } from "@/lib/admin-permissions";
@@ -91,7 +92,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
     const [admin, partnerId] = await Promise.all([currentAdminAccess(request), currentPartnerId(request)]);
     const adminAllowed = Boolean(admin && (admin.isOwner || admin.permissions.includes("projects") || admin.permissions.includes("partners")));
-    if (!adminAllowed && partnerId !== assignment.partnerId) return NextResponse.json({ error: "غير مصرح" }, { status: 403 });
+    if (!adminAllowed && partnerId !== assignment.partnerId) return NextResponse.json(adminPermissionError(request, "forbidden", "FORBIDDEN"), { status: 403 });
 
     const submission = await db.projectStagePartnerSubmission.findFirst({
       where: { id: submissionId, assignmentId },

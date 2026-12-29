@@ -1,3 +1,4 @@
+import { adminPermissionError } from "@/lib/admin-permission-message";
 import sharp from "sharp";
 import { NextRequest, NextResponse } from "next/server";
 import { hasAdminPermission } from "@/lib/admin-auth";
@@ -64,7 +65,7 @@ function markSvg(x: number, y: number, width: number, height: number) {
 
 export async function GET(request: NextRequest) {
   if (!(await hasAdminPermission("smart_links"))) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return NextResponse.json(adminPermissionError(request, "forbidden", "UNAUTHORIZED"), { status: 401 });
   }
 
   const slug = request.nextUrl.searchParams.get("slug")?.trim().toLowerCase() ?? "";
